@@ -74,7 +74,7 @@ uv run python scripts/crop_map_image.py   # rewrites the cropped PNG and the ima
 | `meta`       | Source, coordinate system, background `image`, its top-left `imageOffsetX`/`imageOffsetY` in poster pixels, `imageWidth`/`imageHeight`, `metersPerUnit`, `floorHeightUnits` |
 | `categories` | Building category → display color (`office`, `faculty`, `institute`, `central`, `residence`) |
 | `buildings`  | `id`, `name`, `nameTh`, `category`, `x`/`y` (footprint **center**), `w` (east–west size), `d` (north–south size), `floors`, `entranceNodeId` |
-| `roads`      | City roads around campus, drawn only for context (`points` polyline, `width`). They are **not** part of the search graph |
+| `roads`      | City roads around campus (`points` centerline and `width`, both measured from the poster's road pixels, plus an optional `labelAt` 0–1 position for the name label). They are drawn for context only and are **not** part of the search graph |
 | `nodes`      | Graph nodes. `type` is `building` (the entrance, linked by `buildingId`), `path` (walkway junction), `gate` or `transit` (BTS/MRT) |
 | `edges`      | Undirected `from`/`to`, `kind` (`walk`, `entrance`, `crossing`), `distanceM` (edge cost) |
 
