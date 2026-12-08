@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from chula_map.graph import CampusGraph
+from chula_map.graph import DEFAULT_DATA_PATH, CampusGraph
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -16,8 +16,13 @@ app = FastAPI(title="Chula Campus Map")
 
 
 @lru_cache(maxsize=1)
+def _load_graph(mtime_ns: int) -> CampusGraph:
+    return CampusGraph.from_json(DEFAULT_DATA_PATH)
+
+
 def get_graph() -> CampusGraph:
-    return CampusGraph.from_json()
+    """Cached graph, reloaded whenever the data file changes on disk."""
+    return _load_graph(DEFAULT_DATA_PATH.stat().st_mtime_ns)
 
 
 @app.get("/api/health")
