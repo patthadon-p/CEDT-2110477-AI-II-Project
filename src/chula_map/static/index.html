@@ -8,7 +8,48 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="map"></div>
+  <div class="app">
+    <aside class="sidebar">
+      <header class="sidebar-header">
+        <h1>Chula Campus Map</h1>
+        <p class="muted">Buildings are nodes, walkways are edges.</p>
+      </header>
+
+      <section class="card">
+        <label class="card-title" for="building-search">Find a building</label>
+        <input id="building-search" type="search" list="building-list" placeholder="Name or ID, e.g. A9" autocomplete="off">
+        <datalist id="building-list"></datalist>
+      </section>
+
+      <section class="card" id="info-card">
+        <p class="muted">Click a building on the map to see its details.</p>
+      </section>
+
+      <section class="card">
+        <h2 class="card-title">Legend</h2>
+        <ul class="legend" id="legend-categories"></ul>
+        <ul class="legend">
+          <li><svg class="legend-line" viewBox="0 0 36 12"><line x1="2" y1="6" x2="34" y2="6" class="ll-casing"/><line x1="2" y1="6" x2="34" y2="6" class="ll-walk"/></svg>Walkway</li>
+          <li><svg class="legend-line" viewBox="0 0 36 12"><line x1="2" y1="6" x2="34" y2="6" class="ll-casing"/><line x1="2" y1="6" x2="34" y2="6" class="ll-crossing"/></svg>Road crossing</li>
+          <li><svg class="legend-line" viewBox="0 0 36 12"><line x1="2" y1="6" x2="34" y2="6" class="ll-entrance"/></svg>Building entrance</li>
+          <li><span class="pin gate legend-pin">A</span>Gate</li>
+          <li><span class="pin transit legend-pin">BTS</span>Transit station</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2 class="card-title">Display</h2>
+        <div class="toggles" id="layer-toggles"></div>
+        <label class="slider">
+          <span>Background map</span>
+          <input id="bg-opacity" type="range" min="0" max="1" step="0.05" value="0.45">
+        </label>
+      </section>
+    </aside>
+
+    <main id="map" aria-label="Campus map"></main>
+  </div>
+
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="app.js"></script>
 </body>
