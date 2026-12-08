@@ -1225,83 +1225,91 @@
   {
    "id": "rama1",
    "name": "Rama 1 Rd",
-   "width": 26,
+   "width": 27,
    "points": [
     [
-     90,
-     122
+     88,
+     128
     ],
     [
-     1005,
-     122
+     1028,
+     128
     ]
    ]
   },
   {
    "id": "phayathai",
    "name": "Phayathai Rd",
-   "width": 20,
+   "width": 28,
    "points": [
     [
      627,
-     60
+     42
     ],
     [
      627,
-     1105
+     1108
     ]
-   ]
+   ],
+   "labelAt": 0.3
   },
   {
    "id": "dunant",
    "name": "Henri Dunant Rd",
-   "width": 20,
+   "width": 28,
    "points": [
     [
-     993,
-     122
+     994,
+     128
     ],
     [
-     993,
-     1190
+     994,
+     1196
     ]
    ]
   },
   {
    "id": "banthadthong",
    "name": "Banthat Thong Rd",
-   "width": 20,
+   "width": 24,
    "points": [
     [
      100,
-     122
+     128
     ],
     [
      100,
-     935
+     930
     ]
    ]
   },
   {
    "id": "rama4",
    "name": "Rama 4 Rd",
-   "width": 30,
+   "width": 34,
    "points": [
     [
-     90,
-     945
+     88,
+     930
     ],
     [
-     627,
-     1085
+     1260,
+     1204
+    ]
+   ]
+  },
+  {
+   "id": "ratchadamri",
+   "name": "Ratchadamri Rd",
+   "width": 22,
+   "points": [
+    [
+     1301,
+     779
     ],
     [
-     1005,
-     1185
-    ],
-    [
-     1280,
-     1225
+     1186,
+     1260
     ]
    ]
   }
@@ -3228,6 +3236,24 @@
    "x": 1225,
    "y": 1212,
    "name": "MRT Si Lom"
+  },
+  {
+   "id": "n174",
+   "type": "path",
+   "x": 975,
+   "y": 1118
+  },
+  {
+   "id": "n175",
+   "type": "path",
+   "x": 1012,
+   "y": 1127
+  },
+  {
+   "id": "n176",
+   "type": "path",
+   "x": 1196,
+   "y": 1170
   }
  ],
  "edges": [
@@ -5134,10 +5160,28 @@
    "distanceM": 78
   },
   {
-   "from": "mrt-silom",
-   "to": "n170",
+   "from": "n170",
+   "to": "n174",
    "kind": "walk",
-   "distanceM": 418
+   "distanceM": 178
+  },
+  {
+   "from": "n174",
+   "to": "n175",
+   "kind": "crossing",
+   "distanceM": 46
+  },
+  {
+   "from": "n175",
+   "to": "n176",
+   "kind": "walk",
+   "distanceM": 227
+  },
+  {
+   "from": "n176",
+   "to": "mrt-silom",
+   "kind": "crossing",
+   "distanceM": 62
   }
  ]
 }
