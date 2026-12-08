@@ -3,9 +3,14 @@
   "name": "Chulalongkorn University (mock)",
   "source": "CU campus map, 2015 edition",
   "coordinateSystem": "source image pixels; x right (east), y down (south)",
+  "image": "chula-map.png",
+  "imageWidth": 1283,
+  "imageHeight": 1218,
   "metersPerUnit": 1.2,
   "floorHeightUnits": 3.2,
-  "accuracy": "Positions, sizes, floor counts, walkways and scale are hand estimates for prototyping, not survey data"
+  "accuracy": "Positions, sizes, floor counts, walkways and scale are hand estimates for prototyping, not survey data",
+  "imageOffsetX": 42,
+  "imageOffsetY": 42
  },
  "categories": {
   "office": "#e58fa6",

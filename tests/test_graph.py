@@ -1,7 +1,9 @@
+import struct
+
 import pytest
 from fastapi.testclient import TestClient
 
-from chula_map.app import app
+from chula_map.app import STATIC_DIR, app
 from chula_map.graph import CampusGraph, Edge, Node
 
 
@@ -54,9 +56,28 @@ def test_every_building_has_entrance_node(campus: CampusGraph) -> None:
         assert len(campus.neighbors(b["entranceNodeId"])) == 1
 
 
+def test_background_image_matches_meta_size(campus: CampusGraph) -> None:
+    """Coordinates are pixels of this image, so its size must match meta."""
+    meta = campus.raw["meta"]
+    image = STATIC_DIR / meta["image"]
+    header = image.read_bytes()[:24]
+    assert header[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height = struct.unpack(">II", header[16:24])
+    assert (width, height) == (meta["imageWidth"], meta["imageHeight"])
+
+
+def test_all_nodes_lie_on_background_image(campus: CampusGraph) -> None:
+    meta = campus.raw["meta"]
+    x0, y0 = meta["imageOffsetX"], meta["imageOffsetY"]
+    x1, y1 = x0 + meta["imageWidth"], y0 + meta["imageHeight"]
+    outside = [n.id for n in campus.nodes.values() if not (x0 <= n.x <= x1 and y0 <= n.y <= y1)]
+    assert outside == []
+
+
 def test_api_endpoints() -> None:
     client = TestClient(app)
     assert client.get("/api/health").json() == {"status": "ok"}
     body = client.get("/api/map").json()
     assert {"meta", "categories", "buildings", "roads", "nodes", "edges"} <= set(body)
     assert client.get("/").status_code == 200
+    assert client.get(f"/{body['meta']['image']}").headers["content-type"] == "image/png"
