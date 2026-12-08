@@ -1,13 +1,17 @@
 // Map data uses pixels of the full campus poster (x east, y south). Leaflet's
 // CRS.Simple has y pointing up, so every point is converted with
-// toLatLng([x, y]) -> [-y, x]. The background is a crop of that poster whose
-// top-left corner sits at (meta.imageOffsetX, meta.imageOffsetY).
+// toLatLng([x, y]) -> [-y, x]. At zoom z one poster pixel is 2^z screen pixels.
+// The background is a crop of the poster whose top-left corner sits at
+// (meta.imageOffsetX, meta.imageOffsetY).
 const toLatLng = ([x, y]) => [-y, x];
 const nodeLatLng = (n) => toLatLng([n.x, n.y]);
+const pxScale = () => 2 ** map.getZoom();
 
 const LABEL_MIN_ZOOM = 0; // building ID labels appear at this zoom and closer
 
 const STYLE = {
+  roadEdge: { color: "#c3cad1", opacity: 1, lineCap: "butt", interactive: false },
+  roadFill: { color: "#ffffff", opacity: 1, lineCap: "butt" },
   casing: { color: "#ffffff", weight: 9, opacity: 0.95, interactive: false },
   walk: { color: "#3d4f63", weight: 5, opacity: 1 },
   crossing: { color: "#e8590c", weight: 5, opacity: 1, dashArray: "8 6" },
@@ -20,16 +24,17 @@ const STYLE = {
 
 const map = L.map("map", {
   crs: L.CRS.Simple,
-  minZoom: -2,
   maxZoom: 3,
   zoomSnap: 0.25,
   zoomDelta: 0.5,
+  maxBoundsViscosity: 1,
 });
 
 let selected = null; // { building, rect }
 
-function pinIcon(className, text) {
-  return L.divIcon({ className: "", html: `<span class="pin ${className}">${text}</span>`, iconSize: null });
+// A zero-size divIcon whose content is centered on the point via CSS.
+function centeredIcon(className, html) {
+  return L.divIcon({ className: `centered-icon ${className}`, html, iconSize: [0, 0] });
 }
 
 function renderLegend(categories) {
@@ -68,6 +73,45 @@ function clearSelection() {
   selected = null;
   document.getElementById("info-card").innerHTML =
     '<p class="muted">Click a building on the map to see its details.</p>';
+}
+
+// Roads are drawn at their real width (poster pixels), so their stroke weight
+// must be rescaled whenever the zoom changes.
+function drawRoads(data) {
+  const group = L.layerGroup();
+  const bands = data.roads.map((r) => {
+    const points = r.points.map(toLatLng);
+    return {
+      road: r,
+      edge: L.polyline(points, STYLE.roadEdge),
+      fill: L.polyline(points, STYLE.roadFill).bindTooltip(r.name, { sticky: true }),
+    };
+  });
+  // All edges first so one road's outline never cuts across another at a junction.
+  bands.forEach(({ edge }) => edge.addTo(group));
+  bands.forEach(({ fill }) => fill.addTo(group));
+
+  for (const r of data.roads) {
+    const [[x0, y0], [x1, y1]] = r.points;
+    let angle = (Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI;
+    if (angle > 90) angle -= 180;
+    if (angle <= -90) angle += 180;
+    const mid = [x0 + (x1 - x0) * (r.labelAt ?? 0.5), y0 + (y1 - y0) * (r.labelAt ?? 0.5)];
+    L.marker(toLatLng(mid), {
+      icon: centeredIcon("road-label", `<span style="--angle:${angle}deg">${r.name}</span>`),
+      interactive: false,
+      keyboard: false,
+    }).addTo(group);
+  }
+
+  const rescale = () => {
+    const s = pxScale();
+    for (const { road, edge, fill } of bands) {
+      edge.setStyle({ weight: road.width * s + 2 });
+      fill.setStyle({ weight: Math.max(1, road.width * s - 1) });
+    }
+  };
+  return { group, rescale };
 }
 
 function drawWalkways(data, nodes) {
@@ -112,7 +156,7 @@ function drawBuildings(data) {
     });
 
     L.marker(toLatLng([b.x, b.y]), {
-      icon: L.divIcon({ className: "building-label", html: b.id, iconSize: null }),
+      icon: centeredIcon("building-label", `<span>${b.id}</span>`),
       interactive: false,
       keyboard: false,
     }).addTo(labels);
@@ -125,10 +169,14 @@ function drawPoints(data) {
   for (const n of data.nodes) {
     if (n.type === "gate") {
       const letter = n.id.replace(/^gate-/, "");
-      L.marker(nodeLatLng(n), { icon: pinIcon("gate", letter) }).bindTooltip(n.name).addTo(group);
+      L.marker(nodeLatLng(n), { icon: centeredIcon("", `<span class="pin gate">${letter}</span>`) })
+        .bindTooltip(n.name)
+        .addTo(group);
     } else if (n.type === "transit") {
       const kind = n.id.startsWith("bts") ? "BTS" : "MRT";
-      L.marker(nodeLatLng(n), { icon: pinIcon("transit", kind) }).bindTooltip(n.name).addTo(group);
+      L.marker(nodeLatLng(n), { icon: centeredIcon("", `<span class="pin transit">${kind}</span>`) })
+        .bindTooltip(n.name)
+        .addTo(group);
     }
   }
   return group;
@@ -166,8 +214,22 @@ function setupDisplayControls(layers, background) {
   }
 
   const slider = document.getElementById("bg-opacity");
-  background.setOpacity(Number(slider.value));
-  slider.addEventListener("input", () => background.setOpacity(Number(slider.value)));
+  const output = document.getElementById("bg-opacity-value");
+  const apply = () => {
+    const percent = Number(slider.value);
+    background.setOpacity(percent / 100);
+    output.textContent = `${percent}%`;
+    slider.style.setProperty("--fill", `${percent}%`);
+  };
+  slider.addEventListener("input", apply);
+  apply();
+}
+
+// The farthest the user can zoom out is the zoom where the whole background
+// image just fits the map viewport. Recomputed whenever the window resizes.
+function fitImageZoom(imageWidth, imageHeight) {
+  const size = map.getSize();
+  return Math.log2(Math.min(size.x / imageWidth, size.y / imageHeight));
 }
 
 async function loadMap() {
@@ -182,21 +244,21 @@ async function loadMap() {
     toLatLng([ox + meta.imageWidth, oy + meta.imageHeight]),
   );
   const background = L.imageOverlay(meta.image, imageBounds, { className: "map-bg" }).addTo(map);
-  map.setMaxBounds(imageBounds.pad(0.1));
 
-  const roads = L.layerGroup(
-    data.roads.map((r) =>
-      L.polyline(r.points.map(toLatLng), { color: "#868e96", weight: 4, opacity: 0.7, interactive: false }),
-    ),
-  );
+  const minZoom = fitImageZoom(meta.imageWidth, meta.imageHeight);
+  map.setMinZoom(minZoom);
+  map.setView(imageBounds.getCenter(), minZoom, { animate: false });
+  map.setMaxBounds(imageBounds);
+
+  const roads = drawRoads(data);
   const walkways = drawWalkways(data, nodes);
   const { buildings, labels, entries } = drawBuildings(data);
   const points = drawPoints(data);
 
-  // Insertion order = drawing order: buildings sit on top of the walkways.
+  // Insertion order = drawing order: roads, then walkways, then buildings.
   setupDisplayControls(
     {
-      Roads: { layer: roads, visible: false },
+      Roads: { layer: roads.group, visible: true },
       Walkways: { layer: walkways, visible: true },
       Buildings: { layer: buildings, visible: true },
       "Building IDs": { layer: labels, visible: true },
@@ -208,13 +270,21 @@ async function loadMap() {
   renderLegend(data.categories);
   setupSearch(data, entries);
 
-  const updateLabels = () =>
-    map.getContainer().classList.toggle("labels-hidden", map.getZoom() < LABEL_MIN_ZOOM);
-  map.on("zoomend", updateLabels);
+  const container = map.getContainer();
+  const onZoom = () => {
+    const zoom = map.getZoom();
+    container.classList.toggle("labels-hidden", zoom < LABEL_MIN_ZOOM);
+    container.style.setProperty("--label-size", `${Math.min(16, Math.max(12, 13 + 2 * zoom))}px`);
+    roads.rescale();
+  };
+  map.on("zoomend", onZoom);
+  map.on("resize", () => {
+    const fit = fitImageZoom(meta.imageWidth, meta.imageHeight);
+    map.setMinZoom(fit);
+    if (map.getZoom() < fit) map.setZoom(fit, { animate: false });
+  });
   map.on("click", clearSelection);
-
-  map.fitBounds(imageBounds);
-  updateLabels();
+  onZoom();
 }
 
 loadMap();
