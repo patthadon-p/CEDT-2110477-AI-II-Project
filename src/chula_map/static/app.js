@@ -210,7 +210,8 @@ function vizStyles() {
     visited: { ...base, radius: 4, weight: 1, fillColor: c("--viz-visited"), fillOpacity: 0.8 },
     frontier: { ...base, radius: 5, fillColor: c("--viz-frontier") },
     current: { ...base, radius: 7, weight: 2, fillColor: c("--viz-current"), fillOpacity: 1 },
-    path: { color: c("--viz-path"), weight: 6, opacity: 0.95, lineCap: "round", lineJoin: "round" },
+    path: { color: c("--viz-path"), weight: 6, opacity: 1, lineCap: "round", lineJoin: "round" },
+    pathCasing: { color: "#ffffff", weight: 11, opacity: 0.95, lineCap: "round", lineJoin: "round" },
   };
 }
 
@@ -219,6 +220,14 @@ function createSolver(data, nodes, entries) {
   const buildingOf = (nodeId) => nodes[nodeId]; // nodes keyed by id, incl. b-* entrances
   const style = vizStyles();
   const keyOf = (b) => `${b.id} · ${b.name}`;
+
+  // The search overlay and flags live above the base map in their own panes,
+  // so the base can be dimmed while a search plays without touching either.
+  map.createPane("search");
+  map.getPane("search").style.zIndex = 450;
+  map.createPane("flags");
+  map.getPane("flags").style.zIndex = 610;
+  const searchRenderer = L.svg({ pane: "search" });
 
   el("building-list").innerHTML = data.buildings
     .map((b) => `<option value="${keyOf(b)}"></option>`)
@@ -234,7 +243,7 @@ function createSolver(data, nodes, entries) {
   function markerFor(id) {
     let mk = markers.get(id);
     if (!mk) {
-      mk = L.circleMarker(nodeLatLng(nodes[id]), style.visited);
+      mk = L.circleMarker(nodeLatLng(nodes[id]), { ...style.visited, renderer: searchRenderer });
       markers.set(id, mk);
     }
     return mk;
@@ -271,7 +280,10 @@ function createSolver(data, nodes, entries) {
   function drawPath(path) {
     pathLayer.clearLayers();
     if (path.length < 2) return;
-    L.polyline(path.map((id) => nodeLatLng(nodes[id])), style.path).addTo(pathLayer);
+    const pts = path.map((id) => nodeLatLng(nodes[id]));
+    // White casing under the accent line so the path reads over any dot color.
+    L.polyline(pts, { ...style.pathCasing, renderer: searchRenderer }).addTo(pathLayer);
+    L.polyline(pts, { ...style.path, renderer: searchRenderer }).addTo(pathLayer);
   }
 
   function drawFlags() {
@@ -281,6 +293,7 @@ function createSolver(data, nodes, entries) {
       if (!id) continue;
       L.marker(nodeLatLng(buildingOf(`b-${id}`)), {
         icon: centeredIcon(`route-flag ${role}`, `<span><i>${id}</i></span>`),
+        pane: "flags",
         interactive: false,
         keyboard: false,
       }).addTo(flagLayer);
@@ -380,6 +393,7 @@ function createSolver(data, nodes, entries) {
       return;
     }
     run = payload;
+    map.getContainer().classList.add("is-searching");
     clearOverlay();
     const scrub = el("t-scrub");
     scrub.max = String(run.result.trace.length - 1);
@@ -391,6 +405,7 @@ function createSolver(data, nodes, entries) {
   function clearRun() {
     stop();
     run = null;
+    map.getContainer().classList.remove("is-searching");
     clearOverlay();
     flagLayer.clearLayers();
     el("transport").hidden = true;
@@ -603,7 +618,14 @@ async function loadMap() {
     toLatLng([ox, oy]),
     toLatLng([ox + meta.imageWidth, oy + meta.imageHeight]),
   );
-  const background = L.imageOverlay(meta.image, imageBounds, { className: "map-bg" }).addTo(map);
+  // Background lives in its own pane so dimming the base map during a search
+  // (.is-searching) never touches it; its opacity stays slider-controlled.
+  map.createPane("basemap");
+  map.getPane("basemap").style.zIndex = 250;
+  const background = L.imageOverlay(meta.image, imageBounds, {
+    className: "map-bg",
+    pane: "basemap",
+  }).addTo(map);
 
   const minZoom = fitImageZoom(meta.imageWidth, meta.imageHeight);
   map.setMinZoom(minZoom);

@@ -761,6 +761,22 @@ body {
   filter: grayscale(0.85) contrast(0.9);
 }
 
+/* While a search plays, quiet the base map (walkways, buildings, labels, pins)
+   so the search overlay and route flags, which sit in their own panes, lead the
+   eye. The background image (basemap pane) and the search panes are untouched. */
+#map .leaflet-overlay-pane,
+#map .leaflet-marker-pane {
+  transition: opacity 0.3s ease;
+}
+
+#map.is-searching .leaflet-overlay-pane {
+  opacity: 0.35;
+}
+
+#map.is-searching .leaflet-marker-pane {
+  opacity: 0.4;
+}
+
 .leaflet-tooltip {
   font-family: inherit;
 }
