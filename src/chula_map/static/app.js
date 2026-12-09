@@ -150,14 +150,27 @@ function drawBuildings(data, onPick) {
   // Building x/y is the footprint center; w spans x, d spans y.
   for (const b of data.buildings) {
     const bounds = [toLatLng([b.x - b.w / 2, b.y - b.d / 2]), toLatLng([b.x + b.w / 2, b.y + b.d / 2])];
-    const rect = L.rectangle(bounds, { ...STYLE.building, fillColor: data.categories[b.category] ?? "#999" })
+    // Own pane so the search can dim/restore buildings individually, outside
+    // the blanket overlay-pane dim.
+    const rect = L.rectangle(bounds, {
+      ...STYLE.building,
+      fillColor: data.categories[b.category] ?? "#999",
+      pane: "buildings",
+    })
       .bindTooltip(`<strong>${b.id}</strong> ${b.name}`, { direction: "top", offset: [0, -4] })
       .addTo(buildings);
     const entry = { building: b, rect };
     entries.set(b.id, entry);
 
-    rect.on("mouseover", () => selected?.rect !== rect && rect.setStyle(STYLE.buildingHover));
-    rect.on("mouseout", () => selected?.rect !== rect && rect.setStyle(STYLE.building));
+    // During a search the solver owns building colors, so hover stays out of it.
+    rect.on("mouseover", () => {
+      if (map.getContainer().classList.contains("is-searching")) return;
+      if (selected?.rect !== rect) rect.setStyle(STYLE.buildingHover);
+    });
+    rect.on("mouseout", () => {
+      if (map.getContainer().classList.contains("is-searching")) return;
+      if (selected?.rect !== rect) rect.setStyle(STYLE.building);
+    });
     rect.on("click", (ev) => {
       L.DomEvent.stopPropagation(ev);
       selectBuilding(entry, data);
@@ -239,6 +252,33 @@ function createSolver(data, nodes, entries) {
   const flagLayer = L.layerGroup().addTo(map); // start / goal flags
   const markers = new Map(); // nodeId -> circleMarker (created on demand)
   let active = new Map(); // nodeId -> state class currently applied
+
+  // Buildings start dimmed during a search and are recolored as the search
+  // reaches them; start and goal stay colored throughout.
+  const BUILDING_DIM = { color: "#9aa5b1", weight: 1, opacity: 0.25, fillOpacity: 0.08 };
+  const buildingColored = new Map(); // buildingId -> currently colored?
+  const brightStyle = (b) => ({ ...STYLE.building, fillColor: data.categories[b.category] ?? "#999" });
+
+  // Color = start, goal, and every building whose node is in the visited set.
+  function paintBuildings(step) {
+    const colored = new Set();
+    if (endpoints.start) colored.add(endpoints.start);
+    if (endpoints.goal) colored.add(endpoints.goal);
+    if (step) {
+      for (const id of step.visited) if (id.startsWith("b-")) colored.add(id.slice(2));
+    }
+    for (const [bid, entry] of entries) {
+      const want = colored.has(bid);
+      if (buildingColored.get(bid) === want) continue;
+      entry.rect.setStyle(want ? brightStyle(entry.building) : BUILDING_DIM);
+      buildingColored.set(bid, want);
+    }
+  }
+
+  function restoreBuildings() {
+    for (const [, entry] of entries) entry.rect.setStyle(brightStyle(entry.building));
+    buildingColored.clear();
+  }
 
   function markerFor(id) {
     let mk = markers.get(id);
@@ -406,6 +446,7 @@ function createSolver(data, nodes, entries) {
     stop();
     run = null;
     map.getContainer().classList.remove("is-searching");
+    restoreBuildings();
     clearOverlay();
     flagLayer.clearLayers();
     el("transport").hidden = true;
@@ -418,6 +459,7 @@ function createSolver(data, nodes, entries) {
     const trace = run.result.trace;
     index = Math.max(0, Math.min(i, trace.length - 1));
     paint(trace[index]);
+    paintBuildings(trace[index]);
     const atEnd = index === trace.length - 1;
     if (atEnd && run.result.found) drawPath(run.result.path);
     else pathLayer.clearLayers();
@@ -634,6 +676,10 @@ async function loadMap() {
 
   const roads = drawRoads(data);
   const walkways = drawWalkways(data, nodes);
+  // Buildings render in their own pane so a search can recolor them one by one
+  // while roads, walkways and labels stay dimmed.
+  map.createPane("buildings");
+  map.getPane("buildings").style.zIndex = 420;
   const { buildings, labels, entries } = drawBuildings(data, (b) => solver?.pickFromMap(b));
   const points = drawPoints(data);
 
