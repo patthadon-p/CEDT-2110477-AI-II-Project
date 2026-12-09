@@ -27,11 +27,13 @@ class SearchStep:
     """One expansion of the search, recorded for step-by-step visualization.
 
     `frontier` is listed in pop order: frontier[0] is the node expanded next.
+    The visited set is not stored: it is the `expanded` nodes of the steps so
+    far in the same `depth_limit` iteration, which the frontend rebuilds. Storing
+    it per step made long IDS traces grow quadratically (tens of MB).
     """
 
     expanded: str
     frontier: list[FringeEntry]
-    visited: list[str]
     path: list[str] = field(default_factory=list)  # start -> expanded: the current solution
     depth_limit: int | None = None  # used by IDS to show which iteration we're in
     expanded_entry: FringeEntry | None = None  # the expanded node's own g/h/f or depth
@@ -52,9 +54,22 @@ class SearchResult:
 
     def to_dict(self, *, include_trace: bool = True) -> dict:
         data = asdict(self)
-        if not include_trace:
+        if include_trace:
+            # Unused values (g/h/f in blind search, depth outside IDS) are left
+            # out rather than sent as nulls, to keep the payload small.
+            data["trace"] = _drop_none(data["trace"])
+        else:
             data.pop("trace")
         return data
+
+
+def _drop_none(value):
+    """Recursively drop None-valued keys from dicts (lists are walked)."""
+    if isinstance(value, dict):
+        return {k: _drop_none(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_drop_none(v) for v in value]
+    return value
 
 
 def reconstruct_path(parent: dict[str, str | None], goal: str) -> list[str]:

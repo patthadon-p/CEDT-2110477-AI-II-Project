@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from chula_map import search
@@ -48,8 +51,24 @@ def _require_building(graph: CampusGraph, building_id: str, role: str) -> None:
         raise HTTPException(status_code=404, detail=f"Unknown {role} building: {building_id!r}")
 
 
+# Long IDS traces between far-apart buildings serialize to a few MB. Vercel
+# Functions cap non-streamed response bodies at 4.5 MB, so /api/search streams
+# its JSON in chunks; the CDN still compresses it for the browser.
+_STREAM_CHUNK = 64 * 1024
+
+
+def _stream_json(payload: dict) -> StreamingResponse:
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+
+    def chunks() -> Iterator[bytes]:
+        for i in range(0, len(body), _STREAM_CHUNK):
+            yield body[i : i + _STREAM_CHUNK]
+
+    return StreamingResponse(chunks(), media_type="application/json")
+
+
 @app.get("/api/search")
-def search_path(start: str, goal: str, algo: str) -> dict:
+def search_path(start: str, goal: str, algo: str) -> StreamingResponse:
     """Run one algorithm between two buildings and compare it against all six.
 
     Returns the selected algorithm's full result (with the step-by-step trace)
@@ -63,10 +82,12 @@ def search_path(start: str, goal: str, algo: str) -> dict:
     _require_building(graph, goal, "goal")
 
     results = search.run_all(graph, start, goal)
-    return {
-        "result": results[algo].to_dict(include_trace=True),
-        "comparison": [r.to_dict(include_trace=False) for r in results.values()],
-    }
+    return _stream_json(
+        {
+            "result": results[algo].to_dict(include_trace=True),
+            "comparison": [r.to_dict(include_trace=False) for r in results.values()],
+        }
+    )
 
 
 # Mounted last so /api/* routes take precedence.

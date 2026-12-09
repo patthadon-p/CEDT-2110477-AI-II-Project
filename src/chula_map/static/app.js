@@ -391,13 +391,11 @@ function createSolver(data, nodes, entries) {
   const brightStyle = (b) => ({ ...STYLE.building, fillColor: data.categories[b.category] ?? "#999" });
 
   // Color = start, goal, and every building whose node is in the visited set.
-  function paintBuildings(step) {
+  function paintBuildings(visited) {
     const colored = new Set();
     if (endpoints.start) colored.add(endpoints.start);
     if (endpoints.goal) colored.add(endpoints.goal);
-    if (step) {
-      for (const id of step.visited) if (id.startsWith("b-")) colored.add(id.slice(2));
-    }
+    for (const id of visited) if (id.startsWith("b-")) colored.add(id.slice(2));
     for (const [bid, entry] of entries) {
       const want = colored.has(bid);
       if (buildingColored.get(bid) === want) continue;
@@ -453,9 +451,9 @@ function createSolver(data, nodes, entries) {
   }
 
   // Apply a step by diffing against what is already drawn (fast for long traces).
-  function paint(step) {
+  function paint(step, visited) {
     const desired = new Map();
-    for (const id of step.visited) desired.set(id, "visited");
+    for (const id of visited) desired.set(id, "visited");
     for (const e of step.frontier) desired.set(e.id, "frontier");
     desired.set(step.expanded, "current");
 
@@ -510,6 +508,23 @@ function createSolver(data, nodes, entries) {
   let timer = null; // requestAnimationFrame id
   let lastT = 0; // timestamp of the last rendered frame
   let runToken = 0; // bumped per request and on clear, so a late reply is dropped
+  let roundStart = []; // step index -> first step of its iteration (IDS restarts)
+
+  // The trace does not repeat the visited set at every step (that made long IDS
+  // traces tens of MB). It is the nodes expanded so far in the same iteration.
+  function indexRounds(trace) {
+    roundStart = trace.map(() => 0);
+    for (let i = 1; i < trace.length; i++) {
+      const same = trace[i].depth_limit === trace[i - 1].depth_limit;
+      roundStart[i] = same ? roundStart[i - 1] : i;
+    }
+  }
+
+  function visitedAt(trace, i) {
+    const out = [];
+    for (let j = roundStart[i]; j <= i; j++) out.push(trace[j].expanded);
+    return out;
+  }
 
   // --- algorithm segmented control ---------------------------------------
   const categoryOf = {}; // algo key -> "blind" | "informed", from the catalog
@@ -601,6 +616,7 @@ function createSolver(data, nodes, entries) {
     // A newer search or a clear happened while this one was in flight.
     if (token !== runToken) return;
     run = payload;
+    indexRounds(run.result.trace);
     fringe.show(true);
     map.getContainer().classList.add("is-searching");
     clearOverlay();
@@ -629,8 +645,9 @@ function createSolver(data, nodes, entries) {
     if (!run) return;
     const trace = run.result.trace;
     index = Math.max(0, Math.min(i, trace.length - 1));
-    paint(trace[index]);
-    paintBuildings(trace[index]);
+    const visited = visitedAt(trace, index);
+    paint(trace[index], visited);
+    paintBuildings(visited);
     updatePath(trace[index].path);
     const atEnd = index === trace.length - 1;
     const scrub = el("t-scrub");
