@@ -10,8 +10,12 @@ Course project for **2110477 Artificial Intelligence II** (CEDT).
 2. **Six search algorithms**, run on the backend over the campus graph:
    - **Blind**: `BFS`, `DFS`, `IDS`
    - **Informed**: `Uniform Cost Search`, `A*`, `Greedy Best-First`
-3. **Step-by-step visualization**: pick a start and goal (click the map, or type in the sidebar), then watch the chosen algorithm expand nodes one at a time — current node, frontier, visited set — and draw the final path. Full transport controls: play/pause, step forward/back, reset, scrub and a speed slider.
-4. **Comparison**: every run also computes the other five algorithms and fills a table comparing nodes expanded, path distance, path hops and maximum frontier size, with the best value in each column highlighted. Click a row to replay that algorithm.
+3. **Step-by-step visualization**: pick a start and goal (click two buildings on the map, or type them in the sidebar). The search runs as soon as both are set, and runs again whenever you pick another algorithm. The chosen algorithm expands nodes one at a time:
+   - The map shows the current node, the frontier, the visited set, and the path from the start to the current node.
+   - The base map dims while the search plays, and buildings light up as the search reaches them.
+   - Playback controls: play/pause, step forward and back, reset, a scrub bar and a speed slider.
+   - Live metrics in the sidebar show the frontier size and, for IDS, the depth limit. When the search ends they also show the distance, hops, total expanded, maximum frontier and run time.
+4. **Comparison**: every run also computes the other five algorithms and fills a table with nodes expanded, path distance, path hops and maximum frontier size. The best (lowest) value is highlighted in the expanded, distance and frontier columns. Click a row to replay that algorithm.
 
 > The two **game modes** (scoring, win conditions, rounds) are still to be decided. What ships today is the algorithm playground and comparison the modes will build on — no game rules are invented here.
 
@@ -28,7 +32,9 @@ All six are plain graph searches over `CampusGraph`; they differ only in how the
 | `astar` | A* | priority `g + h` | Fewest **meters** |
 | `greedy` | Greedy Best-First | priority `h` (estimate to goal) | No |
 
-`h` is the straight-line distance to the goal (`graph.heuristic`), admissible because every edge is at least as long as the straight line between its endpoints — so UCS and A* return the true shortest route. A* never expands more nodes than UCS (a test checks this). IDS re-runs its search from scratch at each growing depth limit, so its `nodes_expanded` and `trace` are much larger than the others — that re-expansion is the price it pays for DFS-sized memory, and the comparison table makes it visible.
+`h` is the straight-line distance to the goal (`graph.heuristic`), admissible because every edge is at least as long as the straight line between its endpoints — so UCS and A* return the true shortest route. A* never expands more nodes than UCS (a test checks this). IDS restarts its search at every depth limit, so its `nodes_expanded` and `trace` are much larger than the others, and the comparison table shows this. Its frontier is the active path from the start (the recursion stack), so its maximum frontier stays as small as DFS's. Within each iteration it also remembers the shallowest depth it reached each node at, so it doesn't re-walk the same node.
+
+Ties are broken by node id: BFS and DFS expand neighbours in ascending id order, which makes every run deterministic.
 
 ## Tech stack
 
@@ -53,6 +59,7 @@ Then open http://127.0.0.1:8000.
 
 ```bash
 uv run pytest                                          # run all tests
+uv run pytest tests/test_search.py                     # run one test file
 uv run pytest tests/test_graph.py::test_neighbors_are_undirected_and_sorted   # run one test
 uv run ruff check .                                    # lint
 uv run ruff check . --fix                              # lint + autofix
