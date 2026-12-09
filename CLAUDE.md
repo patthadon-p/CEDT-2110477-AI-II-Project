@@ -22,6 +22,7 @@ The environment is managed with `uv` and the Python version is pinned in `.pytho
 ```bash
 uv sync                                           # install deps incl. dev group
 uv run uvicorn chula_map.app:app --reload         # dev server at http://127.0.0.1:8000
+uv run uvicorn app:app --reload                   # same app via the Vercel entry point
 uv run pytest                                     # all tests
 uv run pytest tests/test_search.py::test_name     # single test
 uv run ruff check . --fix && uv run ruff format . # lint + format
@@ -72,10 +73,10 @@ uv run ruff check . --fix && uv run ruff format . # lint + format
 - Each `SearchStep` holds:
   - `expanded` (node id) and `expanded_entry` (its own `FringeEntry`);
   - `frontier`;
-  - `visited`;
   - `path` (start → expanded node, the current solution path);
   - `depth_limit` for IDS.
-- `frontier` is a list of `FringeEntry(id, g, h, f, depth)` **in pop order**: `frontier[0]` is the next node expanded, for every algorithm. A stack is listed top first. Unused values are `None`.
+- `frontier` is a list of `FringeEntry(id, g, h, f, depth)` **in pop order**: `frontier[0]` is the next node expanded, for every algorithm. A stack is listed top first. Unused values are `None`, and `SearchResult.to_dict()` drops them from the trace JSON.
+- **There is no `visited` field.** The visited set is the `expanded` nodes of the steps so far in the same `depth_limit` iteration. The frontend rebuilds it (`indexRounds`/`visitedAt` in `app.js`). Storing it per step made IDS traces grow quadratically, up to 20 MB. Don't add per-step data that repeats earlier steps; see the Vercel limit under App.
 - `elapsed_ms` is set by the `run()` wrapper, not by the algorithms.
 - Keep visualization and comparison based on this one contract. Do not add per-algorithm special cases in JS. The UI reads the fringe kind and sort key from the catalog, and shows g/h/f, `depth` or `depth_limit` only when the entries carry them.
 
@@ -95,9 +96,16 @@ uv run ruff check . --fix && uv run ruff format . # lint + format
 - The JSON API lives under `/api/*`.
 - `/api/map` returns the raw JSON file unchanged.
 - `/api/search?start=&goal=&algo=` runs **all six** algorithms. It returns the selected one with its trace, plus a trace-free row for every algorithm. An unknown building or algorithm returns 404.
+- `/api/search` returns a `StreamingResponse` (`_stream_json`), because Vercel Functions reject non-streamed bodies over 4.5 MB. The trace is also kept small enough to fit under that limit anyway. `test_api_search_streams_and_fits_the_vercel_response_limit` guards the worst pair, B91 → A51 IDS (about 4.1 MB).
 - The static mount at `/` must stay **last**, otherwise it shadows the API.
 - `get_graph()` caches the graph keyed on the data file's mtime, so edits to `cu-map.json` show up on the next request without a restart. (uvicorn `--reload` only watches `.py` files.)
 - `DEFAULT_DATA_PATH` is resolved relative to the repo root. It works with the editable install from `uv sync`, but not from a built wheel.
+
+### Deployment (Vercel)
+- The root `app.py` is Vercel's entry point. It puts `src/` first on `sys.path` and re-exports `chula_map.app:app`, so the source tree is used (and `DEFAULT_DATA_PATH` resolves) even if Vercel also installs the package.
+- `vercel.json` `excludeFiles` keeps tests, scripts and the poster PNG out of the function bundle. Never exclude `data/cu-map.json`.
+- `.vercelignore` only affects CLI uploads; Git deployments follow `.gitignore`.
+- Avoid top-level middleware. Vercel's docs say it turns off serving the `StaticFiles` mount from the CDN.
 
 ### Frontend (`static/`: vanilla JS + Leaflet `CRS.Simple`, no build step)
 

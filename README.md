@@ -33,6 +33,8 @@ Every step records the fringe as a list of `FringeEntry` blocks **in pop order**
 - IDS fills each entry's `depth`.
 - `expanded_entry` holds the same values for the node just expanded.
 
+To keep the reply small, a step does **not** repeat the visited set. The frontend rebuilds it from the `expanded` nodes so far in the same `depth_limit` iteration. Values a block doesn't use (for example `g` in BFS) are left out of the JSON instead of being sent as `null`.
+
 | Key | Algorithm | Frontier order | Optimal? |
 |-----|-----------|----------------|----------|
 | `bfs` | Breadth-First | FIFO queue | Fewest **hops** |
@@ -67,6 +69,33 @@ uv run uvicorn chula_map.app:app --reload              # start the dev server
 
 Then open http://127.0.0.1:8000.
 
+## Deploying to Vercel
+
+The app deploys to [Vercel](https://vercel.com) as one FastAPI function. The frontend's `StaticFiles` mount is served from Vercel's CDN. Three files at the repo root set this up:
+
+| File | Purpose |
+|------|---------|
+| `app.py` | Vercel's entry point. Vercel looks for a FastAPI `app` in a root `app.py`; this one puts `src/` on the import path and re-exports `chula_map.app:app`. |
+| `vercel.json` | Leaves `tests/`, `scripts/` and the 1.9 MB poster `data/chula-map-full.png` out of the function bundle. `data/cu-map.json` must stay in, because the API reads it at runtime. |
+| `.vercelignore` | Keeps `.venv`, caches, tests and scripts out of `vercel` CLI uploads. Git deployments follow `.gitignore` instead. |
+
+Vercel installs the dependencies from `pyproject.toml`/`uv.lock` and uses Python 3.13 from `.python-version`.
+
+**Deploy from GitHub (recommended):** import the repository at [vercel.com/new](https://vercel.com/new). Vercel detects FastAPI, so no build settings are needed. Every push to `main` deploys to production, and every pull request gets a preview URL.
+
+**Deploy from the CLI:**
+
+```bash
+npm i -g vercel
+vercel login
+vercel          # preview deployment
+vercel --prod   # production deployment
+```
+
+To test the same entry point Vercel uses: `uv run uvicorn app:app --reload`.
+
+**Response size:** Vercel Functions reject non-streamed response bodies over 4.5 MB. A long IDS trace between the farthest buildings is the biggest reply (about 4 MB). For that reason `/api/search` streams its JSON, and the trace is kept slim (see [Algorithms](#algorithms)). A test checks the worst pair (`B91` → `A51`, 9,288 IDS steps) stays under the limit.
+
 ## Development
 
 ```bash
@@ -89,7 +118,7 @@ All endpoints live under `/api/*`; the static frontend is served from `/`.
 | `GET /api/health` | `{"status": "ok"}` |
 | `GET /api/map` | the raw `cu-map.json` for rendering |
 | `GET /api/algorithms` | the algorithm catalog `[{key, name, category, fringe, priority}]` the UI builds its controls and fringe strip from. `fringe` is `queue`, `stack` or `priority`; `priority` is the value a priority queue sorts by (`g`, `f` or `h`), or `null` |
-| `GET /api/search?start=<id>&goal=<id>&algo=<key>` | the selected algorithm's full result **with** its trace, plus a trace-free metrics row for **all six** (`{"result": …, "comparison": […]}`) |
+| `GET /api/search?start=<id>&goal=<id>&algo=<key>` | the selected algorithm's full result **with** its trace, plus a trace-free metrics row for **all six** (`{"result": …, "comparison": […]}`). The JSON is streamed in chunks (see [Deploying to Vercel](#deploying-to-vercel)) |
 
 `start`/`goal` are building ids (e.g. `A1`); an unknown building or algorithm returns `404`. One request drives one run of the animation and the whole comparison table.
 
@@ -108,6 +137,8 @@ To restyle, change the tokens in `static/style.css`; the colours there are the s
 ## Project layout
 
 ```
+app.py                      # Vercel entry point (re-exports chula_map.app:app)
+vercel.json / .vercelignore # Vercel function bundle and CLI upload exclusions
 data/cu-map.json            # campus map + graph data (see below)
 data/chula-map-full.png     # original campus map poster (coordinate reference)
 scripts/crop_map_image.py   # builds the website background from the poster
