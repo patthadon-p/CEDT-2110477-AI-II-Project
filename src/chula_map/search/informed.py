@@ -85,7 +85,6 @@ def _best_first(
             SearchStep(
                 expanded=node,
                 frontier=[entry(n) for n in ordered],
-                visited=list(visited),
                 path=reconstruct_path(parent, node),
                 expanded_entry=entry(node),
             )

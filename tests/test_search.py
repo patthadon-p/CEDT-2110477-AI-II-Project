@@ -249,9 +249,7 @@ def test_ids_fringe_is_a_depth_limited_stack(campus: CampusGraph) -> None:
         for a, b in zip(result.trace, result.trace[1:], strict=False)
         if b.depth_limit != a.depth_limit
     ]
-    assert restarts and all(
-        step.expanded == "b-A1" and step.visited == ["b-A1"] for step in restarts
-    )
+    assert restarts and all(step.expanded == "b-A1" and step.path == ["b-A1"] for step in restarts)
 
 
 @pytest.mark.parametrize("key", list(search.ALGORITHMS))
@@ -280,7 +278,36 @@ def test_api_search_returns_trace_and_comparison() -> None:
     assert len(body["comparison"]) == 6
     assert all("trace" not in row for row in body["comparison"]), "comparison rows are trace-free"
     first = body["result"]["trace"][1]["frontier"][0]
-    assert set(first) == {"id", "g", "h", "f", "depth"}, "fringe blocks ship their values"
+    assert set(first) == {"id", "g", "h", "f"}, "informed blocks ship g/h/f, no null depth"
+    assert "visited" not in body["result"]["trace"][0], "visited is rebuilt by the frontend"
+
+
+# Vercel Functions reject non-streamed response bodies over 4.5 MB. /api/search
+# streams, and the trace is kept slim so even the longest IDS run (between the
+# farthest buildings, ~9,300 steps) stays under that limit anyway.
+VERCEL_RESPONSE_LIMIT = 4_500_000
+
+
+def test_api_search_streams_and_fits_the_vercel_response_limit() -> None:
+    client = TestClient(app)
+    resp = client.get("/api/search", params={"start": "B91", "goal": "A51", "algo": "ids"})
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/json"
+    assert "content-length" not in resp.headers, "the reply is streamed"
+    assert len(resp.content) < VERCEL_RESPONSE_LIMIT, f"{len(resp.content) / 1e6:.1f} MB"
+    assert resp.json()["result"]["found"]
+
+
+def test_blind_fringe_blocks_carry_only_what_they_use() -> None:
+    client = TestClient(app)
+    trace = client.get("/api/search", params={"start": "A1", "goal": "A32", "algo": "bfs"}).json()[
+        "result"
+    ]["trace"]
+    assert all(set(e) == {"id"} for step in trace for e in step["frontier"])
+    ids = client.get("/api/search", params={"start": "A1", "goal": "A32", "algo": "ids"}).json()[
+        "result"
+    ]["trace"]
+    assert all(set(e) == {"id", "depth"} for step in ids for e in step["frontier"])
 
 
 def test_api_search_rejects_unknown_inputs() -> None:

@@ -59,7 +59,6 @@ def _frontier_search(
             SearchStep(
                 expanded=node,
                 frontier=[FringeEntry(n) for n in order],
-                visited=list(visited),
                 path=reconstruct_path(parent, node),
                 expanded_entry=FringeEntry(node),
             )
@@ -105,13 +104,11 @@ def _depth_limited(
     """
     stack: list[tuple[str, int, list[str]]] = [(start, 0, [start])]
     best_depth = {start: 0}
-    visited: list[str] = []
     trace: list[SearchStep] = []
     max_frontier = 1
 
     while stack:
         node, depth, path = stack.pop()
-        visited.append(node)
         if node != goal and depth < limit:
             # Push in reverse so the smallest id ends up on top and pops first.
             for nid, _ in reversed(graph.neighbors(node)):
@@ -123,7 +120,6 @@ def _depth_limited(
             SearchStep(
                 expanded=node,
                 frontier=[FringeEntry(n, depth=d) for n, d, _ in reversed(stack)],
-                visited=list(visited),
                 path=path,
                 depth_limit=limit,
                 expanded_entry=FringeEntry(node, depth=depth),
