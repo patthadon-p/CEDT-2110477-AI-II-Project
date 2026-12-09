@@ -52,6 +52,10 @@ class CampusGraph:
     def neighbors(self, node_id: str) -> list[tuple[str, float]]:
         return sorted(self._adj[node_id].items())
 
+    def edge_cost(self, a_id: str, b_id: str) -> float:
+        """Distance in meters of the edge between two adjacent nodes."""
+        return self._adj[a_id][b_id]
+
     def straight_line_m(self, a_id: str, b_id: str) -> float:
         a, b = self.nodes[a_id], self.nodes[b_id]
         return math.dist((a.x, a.y), (b.x, b.y)) * self.meters_per_unit
