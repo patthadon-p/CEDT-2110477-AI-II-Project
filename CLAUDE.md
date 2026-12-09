@@ -10,7 +10,7 @@ Interactive Chulalongkorn University campus map for the course 2110477 AI II. Bu
 - All six search algorithms are implemented:
   - **Blind**: BFS, DFS, IDS
   - **Informed**: Uniform Cost Search, A*, Greedy Best-First
-- The website already lets you pick a start and goal building and replay any algorithm's search step by step.
+- The website already lets you pick a start and goal building and replay any algorithm's search step by step, with a fringe strip under the map.
 - Every run also compares all six algorithms on nodes expanded, path distance, path hops and max frontier size. Run time is shown in the live metrics.
 
 **Not built yet: the two game modes** (blind and informed). Their rules, scoring and rounds are still being designed with the user. Ask the user before inventing game mechanics. Game UI should be built on top of the existing playground (`/api/search` plus the trace replay), not by duplicating it.
@@ -47,25 +47,37 @@ uv run ruff check . --fix && uv run ruff format . # lint + format
 
 ### Search (`src/chula_map/search/`)
 
-**Registry.** `ALGORITHMS` in `__init__.py` is the only list of which algorithms exist, with each one's key, display name and category (`blind` or `informed`). `/api/algorithms` serves it, and the frontend builds its algorithm buttons and comparison rows from that response. To add an algorithm, add one registry entry; don't hard-code keys elsewhere. (The exception is `ALGO_SHORT` in `app.js`, which only holds the short labels for the table.)
+**Registry.** `ALGORITHMS` in `__init__.py` is the only list of which algorithms exist. Each entry holds:
+- key, display name and category (`blind` or `informed`);
+- `fringe`: `queue`, `stack` or `priority`;
+- `priority`: the `FringeEntry` value a priority queue sorts by (`g`, `f`, `h`), or `None`.
+
+`/api/algorithms` serves it, and the frontend builds its algorithm buttons, comparison rows and fringe-strip labels from that response. To add an algorithm, add one registry entry; don't hard-code keys elsewhere. (The exception is `ALGO_SHORT` in `app.js`, which only holds the short labels for the table.)
 
 **Blind** (`blind.py`):
 - BFS and DFS share `_frontier_search(lifo=...)`. A node is marked reached when it is discovered, and its parent is set at the same time.
 - DFS pushes neighbors in reverse, so the smallest id is expanded first.
-- IDS runs a recursive depth-limited search with limits 0, 1, 2, …. Its frontier is the active path. A per-iteration `best_depth` table prunes nodes already reached at an equal or shallower depth.
-- Every trace step of IDS carries `depth_limit`.
+- IDS runs `_depth_limited()` with limits 0, 1, 2, …. Each iteration is a DFS with an explicit stack, and each stack entry carries its own path and depth. A per-iteration `best_depth` table skips pushing a node already pushed at an equal or shallower depth.
+- Every trace step of IDS carries `depth_limit`. Its fringe entries carry `depth`.
 
 **Informed** (`informed.py`):
 - UCS, A* and Greedy share `_best_first(key=..., relax=...)`. The three differ only in the priority key (`g`, `g+h`, `h`).
 - UCS and A* re-open a node when a cheaper path to it appears (`relax=True`). Greedy discovers each node only once.
 - Stale heap entries are skipped when they are popped.
-- Each trace step's `frontier` is listed in the order the queue will pop it.
+- `pushed_at` keeps the heap counter of each node's live entry. The trace sorts the fringe by `(priority, pushed_at)`, which is exactly the heap's pop order, ties included.
+- Each fringe entry carries `g`, `h` and `f`.
 
 **Trace contract (backend computes, frontend replays):**
 - Every algorithm returns a `SearchResult` (`base.py`). It holds the path, the metrics and a `trace` of `SearchStep`s.
-- Each `SearchStep` holds `expanded`, `frontier`, `visited`, `path` (start → expanded node, the current solution path), and `depth_limit` for IDS.
+- Each `SearchStep` holds:
+  - `expanded` (node id) and `expanded_entry` (its own `FringeEntry`);
+  - `frontier`;
+  - `visited`;
+  - `path` (start → expanded node, the current solution path);
+  - `depth_limit` for IDS.
+- `frontier` is a list of `FringeEntry(id, g, h, f, depth)` **in pop order**: `frontier[0]` is the next node expanded, for every algorithm. A stack is listed top first. Unused values are `None`.
 - `elapsed_ms` is set by the `run()` wrapper, not by the algorithms.
-- Keep visualization and comparison based on this one contract. Do not add per-algorithm special cases in JS; the only one is showing `depth_limit` when it is present.
+- Keep visualization and comparison based on this one contract. Do not add per-algorithm special cases in JS. The UI reads the fringe kind and sort key from the catalog, and shows g/h/f, `depth` or `depth_limit` only when the entries carry them.
 
 **Tests** (`tests/test_search.py`):
 - A small `line_graph` fixture separates the fewest-hop route from the fewest-meter route.
@@ -75,6 +87,9 @@ uv run ruff check . --fix && uv run ruff format . # lint + format
   - A* expands no more nodes than UCS.
   - Traces are replayable.
   - Runs are deterministic.
+  - `frontier[0]` is always the next node expanded.
+  - Informed entries have `f = g + h` and are sorted by the algorithm's `priority`.
+  - IDS entry depths stay within the limit.
 
 ### App (`app.py`)
 - The JSON API lives under `/api/*`.
@@ -100,6 +115,11 @@ uv run ruff check . --fix && uv run ruff format . # lint + format
 - **When it runs:** a search starts as soon as both endpoints are set, and runs again whenever the algorithm changes.
 - **Playback:** a `requestAnimationFrame` clock advances by the speed slider's steps per second.
 - **Painting:** `paint()` compares each step with the markers already drawn, so long traces stay fast.
+- **Fringe strip:** `createFringeStrip()` renders each step's `frontier` as blocks under the map (`#fringe` in `.map-col`).
+  - The strip has a fixed height, so the map never jumps during playback. Long fringes scroll inside it.
+  - "Added this step" and "cheaper g" are worked out by comparing with the previous step of the same `depth_limit`.
+  - Hovering a block rings its map dot (`hoverNode`, `style.hover`), and hovering a fringe dot highlights its block.
+  - A `ResizeObserver` on the map container calls `map.invalidateSize()` when the strip shows or hides.
 
 **Map panes, by z-index:**
 
