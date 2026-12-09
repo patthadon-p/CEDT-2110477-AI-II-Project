@@ -1,7 +1,7 @@
 [project]
 name = "chula-map"
 version = "0.1.0"
-description = "Interactive Chulalongkorn University campus map with blind and informed search algorithm games and visualization."
+description = "Interactive Chulalongkorn University campus map with blind and informed search algorithm visualization and comparison."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

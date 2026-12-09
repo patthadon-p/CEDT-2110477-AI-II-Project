@@ -13,7 +13,7 @@ Interactive Chulalongkorn University campus map for the course 2110477 AI II. Bu
 - The website already lets you pick a start and goal building and replay any algorithm's search step by step, with a fringe strip under the map.
 - Every run also compares all six algorithms on nodes expanded, path distance, path hops and max frontier size. Run time is shown in the live metrics.
 
-**Not built yet: the two game modes** (blind and informed). Their rules, scoring and rounds are still being designed with the user. Ask the user before inventing game mechanics. Game UI should be built on top of the existing playground (`/api/search` plus the trace replay), not by duplicating it.
+**Scope:** the project is the interactive map, the search playground (step-by-step replay with the fringe strip) and the algorithm comparison. The game modes planned earlier have been **dropped**. Don't add game mechanics such as scoring, rounds or win conditions. New features should extend the playground (`/api/search` plus the trace replay), not duplicate it.
 
 ## Commands
 
@@ -147,4 +147,4 @@ uv run ruff check . --fix && uv run ruff format . # lint + format
 - Design tokens use shadcn naming (`--primary`, `--card`, …), a 4/8/16/24 spacing scale (`--space-*`) and `--control-h`.
 - All icons come from one inline-SVG sprite in `index.html`.
 - The search colors are the `--viz-*` CSS tokens. `vizStyles()` reads them at runtime, so colors are defined only in CSS.
-- Game controls should go in the sidebar (`index.html`).
+- New controls go in the sidebar (`index.html`).

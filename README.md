@@ -22,8 +22,6 @@ Course project for **2110477 Artificial Intelligence II** (CEDT).
    - Live metrics in the sidebar show the frontier size and, for IDS, the depth limit. When the search ends they also show the distance, hops, total expanded, maximum frontier and run time.
 4. **Comparison**: every run also computes the other five algorithms and fills a table with nodes expanded, path distance, path hops and maximum frontier size. The best (lowest) value is highlighted in the expanded, distance and frontier columns. Click a row to replay that algorithm.
 
-> The two **game modes** (scoring, win conditions, rounds) are still to be decided. What ships today is the algorithm playground and comparison the modes will build on — no game rules are invented here.
-
 ## Algorithms
 
 All six are plain graph searches over `CampusGraph`; they differ only in how the frontier (fringe) is ordered. Each returns a `SearchResult` (see `src/chula_map/search/base.py`) with the final path, the metrics, and a `trace` of `SearchStep`s the frontend replays.

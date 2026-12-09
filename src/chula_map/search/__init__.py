@@ -46,7 +46,7 @@ ALGORITHMS: dict[str, Algorithm] = {
 
 
 def algorithm_catalog() -> list[dict[str, str | None]]:
-    """Metadata for the UI; no functions. Blind modes first, then informed."""
+    """Metadata for the UI; no functions. Blind algorithms first, then informed."""
     return [
         {
             "key": a.key,
