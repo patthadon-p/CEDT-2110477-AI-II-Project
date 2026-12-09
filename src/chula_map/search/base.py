@@ -4,6 +4,10 @@ frontend can animate the trace and compare metrics uniformly."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from chula_map.graph import CampusGraph
 
 
 @dataclass
@@ -29,5 +33,24 @@ class SearchResult:
     elapsed_ms: float = 0.0
     trace: list[SearchStep] = field(default_factory=list)
 
-    def to_dict(self) -> dict:
-        return asdict(self)
+    def to_dict(self, *, include_trace: bool = True) -> dict:
+        data = asdict(self)
+        if not include_trace:
+            data.pop("trace")
+        return data
+
+
+def reconstruct_path(parent: dict[str, str | None], goal: str) -> list[str]:
+    """Walk parent pointers back from goal to the start node."""
+    path: list[str] = []
+    node: str | None = goal
+    while node is not None:
+        path.append(node)
+        node = parent[node]
+    path.reverse()
+    return path
+
+
+def path_distance(graph: CampusGraph, path: list[str]) -> float:
+    """Sum the edge costs along a path of adjacent node ids."""
+    return sum(graph.edge_cost(a, b) for a, b in zip(path, path[1:], strict=False))
