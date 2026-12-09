@@ -11,14 +11,30 @@ if TYPE_CHECKING:
 
 
 @dataclass
+class FringeEntry:
+    """One block of the fringe, as drawn in class: the node plus the values the
+    algorithm orders it by. Informed searches fill g/h/f (meters); IDS fills depth."""
+
+    id: str
+    g: float | None = None  # path cost from the start
+    h: float | None = None  # straight-line estimate to the goal
+    f: float | None = None  # g + h
+    depth: int | None = None  # edges from the start (IDS)
+
+
+@dataclass
 class SearchStep:
-    """One expansion of the search, recorded for step-by-step visualization."""
+    """One expansion of the search, recorded for step-by-step visualization.
+
+    `frontier` is listed in pop order: frontier[0] is the node expanded next.
+    """
 
     expanded: str
-    frontier: list[str]
+    frontier: list[FringeEntry]
     visited: list[str]
     path: list[str] = field(default_factory=list)  # start -> expanded: the current solution
     depth_limit: int | None = None  # used by IDS to show which iteration we're in
+    expanded_entry: FringeEntry | None = None  # the expanded node's own g/h/f or depth
 
 
 @dataclass

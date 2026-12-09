@@ -13,6 +13,11 @@ Course project for **2110477 Artificial Intelligence II** (CEDT).
 3. **Step-by-step visualization**: pick a start and goal (click two buildings on the map, or type them in the sidebar). The search runs as soon as both are set, and runs again whenever you pick another algorithm. The chosen algorithm expands nodes one at a time:
    - The map shows the current node, the frontier, the visited set, and the path from the start to the current node.
    - The base map dims while the search plays, and buildings light up as the search reaches them.
+   - A **fringe strip** under the map shows the fringe the way it is drawn in class: a row of blocks, the next node to come out first. Each block holds the node name. For informed search it also shows `g`, `h` and `f`, with the value the algorithm sorts by in bold. For IDS it shows the node's depth and the current depth limit.
+     - The expanded node sits to the left of the queue.
+     - Blocks added this step have a dashed outline.
+     - When UCS or A* finds a cheaper route to a node, its old `g` is crossed out.
+     - Hovering a block rings its dot on the map, and hovering a fringe dot highlights its block.
    - Playback controls: play/pause, step forward and back, reset, a scrub bar and a speed slider.
    - Live metrics in the sidebar show the frontier size and, for IDS, the depth limit. When the search ends they also show the distance, hops, total expanded, maximum frontier and run time.
 4. **Comparison**: every run also computes the other five algorithms and fills a table with nodes expanded, path distance, path hops and maximum frontier size. The best (lowest) value is highlighted in the expanded, distance and frontier columns. Click a row to replay that algorithm.
@@ -21,7 +26,12 @@ Course project for **2110477 Artificial Intelligence II** (CEDT).
 
 ## Algorithms
 
-All six are plain graph searches over `CampusGraph`; they differ only in how the frontier is ordered. Each returns a `SearchResult` (see `src/chula_map/search/base.py`) with the final path, the metrics, and a `trace` of `SearchStep`s the frontend replays.
+All six are plain graph searches over `CampusGraph`; they differ only in how the frontier (fringe) is ordered. Each returns a `SearchResult` (see `src/chula_map/search/base.py`) with the final path, the metrics, and a `trace` of `SearchStep`s the frontend replays.
+
+Every step records the fringe as a list of `FringeEntry` blocks **in pop order**, so `frontier[0]` is always the next node expanded. A test checks this for all six algorithms.
+- Informed searches fill each entry's `g`, `h` and `f` in meters.
+- IDS fills each entry's `depth`.
+- `expanded_entry` holds the same values for the node just expanded.
 
 | Key | Algorithm | Frontier order | Optimal? |
 |-----|-----------|----------------|----------|
@@ -32,7 +42,9 @@ All six are plain graph searches over `CampusGraph`; they differ only in how the
 | `astar` | A* | priority `g + h` | Fewest **meters** |
 | `greedy` | Greedy Best-First | priority `h` (estimate to goal) | No |
 
-`h` is the straight-line distance to the goal (`graph.heuristic`), admissible because every edge is at least as long as the straight line between its endpoints — so UCS and A* return the true shortest route. A* never expands more nodes than UCS (a test checks this). IDS restarts its search at every depth limit, so its `nodes_expanded` and `trace` are much larger than the others, and the comparison table shows this. Its frontier is the active path from the start (the recursion stack), so its maximum frontier stays as small as DFS's. Within each iteration it also remembers the shallowest depth it reached each node at, so it doesn't re-walk the same node.
+`h` is the straight-line distance to the goal (`graph.heuristic`), admissible because every edge is at least as long as the straight line between its endpoints — so UCS and A* return the true shortest route. A* never expands more nodes than UCS (a test checks this). IDS restarts its search at every depth limit, so its `nodes_expanded` and `trace` are much larger than the others, and the comparison table shows this.
+- Each iteration is a depth-limited DFS with an explicit stack. Its fringe holds the nodes still waiting, with their depth, as in a hand-worked trace.
+- Within an iteration it skips pushing a node already pushed at the same or a shallower depth, so it doesn't re-walk the same node.
 
 Ties are broken by node id: BFS and DFS expand neighbours in ascending id order, which makes every run deterministic.
 
@@ -76,7 +88,7 @@ All endpoints live under `/api/*`; the static frontend is served from `/`.
 |----------|---------|
 | `GET /api/health` | `{"status": "ok"}` |
 | `GET /api/map` | the raw `cu-map.json` for rendering |
-| `GET /api/algorithms` | the algorithm catalog `[{key, name, category}]` the UI builds its controls from |
+| `GET /api/algorithms` | the algorithm catalog `[{key, name, category, fringe, priority}]` the UI builds its controls and fringe strip from. `fringe` is `queue`, `stack` or `priority`; `priority` is the value a priority queue sorts by (`g`, `f` or `h`), or `null` |
 | `GET /api/search?start=<id>&goal=<id>&algo=<key>` | the selected algorithm's full result **with** its trace, plus a trace-free metrics row for **all six** (`{"result": …, "comparison": […]}`) |
 
 `start`/`goal` are building ids (e.g. `A1`); an unknown building or algorithm returns `404`. One request drives one run of the animation and the whole comparison table.
@@ -103,7 +115,7 @@ src/chula_map/
   app.py                    # FastAPI app: JSON API (/api/*) + serves static frontend
   graph.py                  # CampusGraph (nodes/edges, straight-line heuristic)
   search/
-    base.py                 # SearchResult / SearchStep trace contract + path helpers
+    base.py                 # SearchResult / SearchStep / FringeEntry trace contract + path helpers
     blind.py                # BFS, DFS, IDS
     informed.py             # UCS, A*, Greedy (shared best-first core)
     __init__.py             # algorithm registry + run / run_all

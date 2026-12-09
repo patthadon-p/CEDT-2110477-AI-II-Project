@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from time import perf_counter
 from typing import TYPE_CHECKING
 
-from chula_map.search.base import SearchResult, SearchStep
+from chula_map.search.base import FringeEntry, SearchResult, SearchStep
 from chula_map.search.blind import bfs, dfs, ids
 from chula_map.search.informed import astar, greedy, ucs
 
@@ -27,25 +27,36 @@ class Algorithm:
     key: str
     name: str
     category: str  # "blind" | "informed"
+    fringe: str  # "queue" | "stack" | "priority": how the fringe is ordered
+    priority: str | None  # the FringeEntry value a priority queue sorts by: "g" | "f" | "h"
     fn: SearchFn
 
 
 ALGORITHMS: dict[str, Algorithm] = {
     algo.key: algo
     for algo in (
-        Algorithm("bfs", "Breadth-First", "blind", bfs),
-        Algorithm("dfs", "Depth-First", "blind", dfs),
-        Algorithm("ids", "Iterative Deepening", "blind", ids),
-        Algorithm("ucs", "Uniform Cost", "informed", ucs),
-        Algorithm("astar", "A*", "informed", astar),
-        Algorithm("greedy", "Greedy Best-First", "informed", greedy),
+        Algorithm("bfs", "Breadth-First", "blind", "queue", None, bfs),
+        Algorithm("dfs", "Depth-First", "blind", "stack", None, dfs),
+        Algorithm("ids", "Iterative Deepening", "blind", "stack", None, ids),
+        Algorithm("ucs", "Uniform Cost", "informed", "priority", "g", ucs),
+        Algorithm("astar", "A*", "informed", "priority", "f", astar),
+        Algorithm("greedy", "Greedy Best-First", "informed", "priority", "h", greedy),
     )
 }
 
 
-def algorithm_catalog() -> list[dict[str, str]]:
+def algorithm_catalog() -> list[dict[str, str | None]]:
     """Metadata for the UI; no functions. Blind modes first, then informed."""
-    return [{"key": a.key, "name": a.name, "category": a.category} for a in ALGORITHMS.values()]
+    return [
+        {
+            "key": a.key,
+            "name": a.name,
+            "category": a.category,
+            "fringe": a.fringe,
+            "priority": a.priority,
+        }
+        for a in ALGORITHMS.values()
+    ]
 
 
 def run(graph: CampusGraph, algo_key: str, start_building: str, goal_building: str) -> SearchResult:
@@ -67,6 +78,7 @@ def run_all(graph: CampusGraph, start_building: str, goal_building: str) -> dict
 __all__ = [
     "ALGORITHMS",
     "Algorithm",
+    "FringeEntry",
     "SearchResult",
     "SearchStep",
     "algorithm_catalog",
