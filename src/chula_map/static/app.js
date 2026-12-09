@@ -291,7 +291,7 @@ function createSolver(data, nodes, entries) {
 
   function clearOverlay() {
     nodeLayer.clearLayers();
-    pathLayer.clearLayers();
+    updatePath([]);
     active = new Map();
   }
 
@@ -317,13 +317,14 @@ function createSolver(data, nodes, entries) {
     }
   }
 
-  function drawPath(path) {
-    pathLayer.clearLayers();
-    if (path.length < 2) return;
-    const pts = path.map((id) => nodeLatLng(nodes[id]));
-    // White casing under the accent line so the path reads over any dot color.
-    L.polyline(pts, { ...style.pathCasing, renderer: searchRenderer }).addTo(pathLayer);
-    L.polyline(pts, { ...style.path, renderer: searchRenderer }).addTo(pathLayer);
+  // Persistent path lines updated in place each step, so the current solution
+  // (start -> the node being expanded) animates instead of being redrawn.
+  const pathCasing = L.polyline([], { ...style.pathCasing, renderer: searchRenderer }).addTo(pathLayer);
+  const pathLine = L.polyline([], { ...style.path, renderer: searchRenderer }).addTo(pathLayer);
+  function updatePath(path) {
+    const pts = path.length >= 2 ? path.map((id) => nodeLatLng(nodes[id])) : [];
+    pathCasing.setLatLngs(pts);
+    pathLine.setLatLngs(pts);
   }
 
   function drawFlags() {
@@ -346,7 +347,8 @@ function createSolver(data, nodes, entries) {
   let run = null; // { result, comparison }
   let index = 0;
   let playing = false;
-  let timer = null;
+  let timer = null; // requestAnimationFrame id
+  let lastT = 0; // timestamp of the last rendered frame
 
   // --- algorithm segmented control ---------------------------------------
   const categoryOf = {}; // algo key -> "blind" | "informed", from the catalog
@@ -460,9 +462,8 @@ function createSolver(data, nodes, entries) {
     index = Math.max(0, Math.min(i, trace.length - 1));
     paint(trace[index]);
     paintBuildings(trace[index]);
+    updatePath(trace[index].path);
     const atEnd = index === trace.length - 1;
-    if (atEnd && run.result.found) drawPath(run.result.path);
-    else pathLayer.clearLayers();
     const scrub = el("t-scrub");
     scrub.value = String(index);
     const span = Number(scrub.max) || 1;
@@ -478,31 +479,44 @@ function createSolver(data, nodes, entries) {
 
   function play() {
     if (!run) return;
-    if (index >= run.result.trace.length - 1) index = -1; // replay from the top
+    if (index >= run.result.trace.length - 1) goTo(0); // replay from the top
     playing = true;
     setPhase("streaming", "running");
     el("t-play").querySelector("use").setAttribute("href", "#i-pause");
-    tick();
+    lastT = performance.now();
+    timer = requestAnimationFrame(frame);
   }
 
   function stop() {
     playing = false;
-    if (timer) clearTimeout(timer);
+    if (timer) cancelAnimationFrame(timer);
     timer = null;
     const use = el("t-play").querySelector("use");
     if (use) use.setAttribute("href", "#i-play");
   }
 
-  function tick() {
+  // A frame-paced clock: advance as many steps as real time allows, so playback
+  // keeps an even cadence regardless of frame rate instead of setTimeout drift.
+  function frame(now) {
     if (!playing || !run) return;
-    if (index >= run.result.trace.length - 1) {
+    const last = run.result.trace.length - 1;
+    const interval = 1000 / Number(el("t-speed").value);
+    let next = index;
+    let elapsed = now - lastT;
+    while (elapsed >= interval && next < last) {
+      next += 1;
+      elapsed -= interval;
+    }
+    if (next !== index) {
+      lastT = now - elapsed; // keep the remainder so speed stays exact
+      goTo(next);
+    }
+    if (index >= last) {
       stop();
-      goTo(index);
+      goTo(index); // re-render once stopped so the phase badge reads "done"
       return;
     }
-    goTo(index + 1);
-    const fps = Number(el("t-speed").value);
-    timer = setTimeout(tick, 1000 / fps);
+    timer = requestAnimationFrame(frame);
   }
 
   function togglePlay() {
