@@ -52,7 +52,14 @@ def _frontier_search(
                     parent[nid] = node
                     frontier.append(nid)
 
-        trace.append(SearchStep(expanded=node, frontier=list(frontier), visited=list(visited)))
+        trace.append(
+            SearchStep(
+                expanded=node,
+                frontier=list(frontier),
+                visited=list(visited),
+                path=reconstruct_path(parent, node),
+            )
+        )
         max_frontier = max(max_frontier, len(frontier))
 
         if node == goal:
@@ -109,6 +116,7 @@ def _dls(graph: CampusGraph, node: str, depth: int, goal: str, s: _IdsState) -> 
             expanded=node,
             frontier=list(s.path),
             visited=list(s.visited),
+            path=list(s.path),  # root -> current node is the active search path
             depth_limit=s.limit,
         )
     )

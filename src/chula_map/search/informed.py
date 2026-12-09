@@ -74,7 +74,14 @@ def _best_first(
 
         # Show the frontier ordered the way the queue will pop it.
         ordered = sorted(in_frontier, key=lambda n: key(g_cost[n], n))
-        trace.append(SearchStep(expanded=node, frontier=ordered, visited=list(visited)))
+        trace.append(
+            SearchStep(
+                expanded=node,
+                frontier=ordered,
+                visited=list(visited),
+                path=reconstruct_path(parent, node),
+            )
+        )
         max_frontier = max(max_frontier, len(in_frontier))
 
         if node == goal:

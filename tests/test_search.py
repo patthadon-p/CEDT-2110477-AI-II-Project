@@ -176,6 +176,12 @@ def test_trace_is_replayable(campus: CampusGraph, key: str) -> None:
     assert result.trace[-1].expanded == "b-A32"
     assert all(step.expanded in campus.nodes for step in result.trace)
     assert result.max_frontier_size >= 1
+    # Every step carries the current solution: start -> the node just expanded.
+    for step in result.trace:
+        assert step.path[0] == "b-A1"
+        assert step.path[-1] == step.expanded
+    # The final step's current solution is the result's path.
+    assert result.trace[-1].path == result.path
     # total_distance_m is consistent with the returned path
     steps = zip(result.path, result.path[1:], strict=False)
     recomputed = sum(campus.edge_cost(a, b) for a, b in steps)

@@ -17,6 +17,7 @@ class SearchStep:
     expanded: str
     frontier: list[str]
     visited: list[str]
+    path: list[str] = field(default_factory=list)  # start -> expanded: the current solution
     depth_limit: int | None = None  # used by IDS to show which iteration we're in
 
 
