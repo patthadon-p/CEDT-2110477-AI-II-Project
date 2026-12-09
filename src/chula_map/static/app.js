@@ -31,6 +31,7 @@ const map = L.map("map", {
 });
 
 let selected = null; // { building, rect }
+let solver = null; // the search runner/replayer, created in loadMap
 
 // A zero-size divIcon whose content is centered on the point via CSS.
 function centeredIcon(className, html) {
@@ -57,7 +58,14 @@ function renderInfo(b, data) {
       <dt>Floors</dt><dd>${b.floors}</dd>
       <dt>Footprint</dt><dd>≈ ${Math.round(b.w * m)} × ${Math.round(b.d * m)} m</dd>
       <dt>Graph node</dt><dd>${b.entranceNodeId}</dd>
-    </dl>`;
+    </dl>
+    <div class="info-actions">
+      <button type="button" class="btn btn-ghost" data-set="start"><svg class="icon"><use href="#i-start"/></svg>Start</button>
+      <button type="button" class="btn btn-ghost" data-set="goal"><svg class="icon"><use href="#i-goal"/></svg>Goal</button>
+    </div>`;
+  document.getElementById("info-card")
+    .querySelectorAll("[data-set]")
+    .forEach((btn) => btn.addEventListener("click", () => solver?.setEndpoint(btn.dataset.set, b.id)));
 }
 
 function selectBuilding(entry, data, { fly = false } = {}) {
@@ -134,7 +142,7 @@ function drawWalkways(data, nodes) {
   return group;
 }
 
-function drawBuildings(data) {
+function drawBuildings(data, onPick) {
   const buildings = L.layerGroup();
   const labels = L.layerGroup();
   const entries = new Map();
@@ -142,17 +150,31 @@ function drawBuildings(data) {
   // Building x/y is the footprint center; w spans x, d spans y.
   for (const b of data.buildings) {
     const bounds = [toLatLng([b.x - b.w / 2, b.y - b.d / 2]), toLatLng([b.x + b.w / 2, b.y + b.d / 2])];
-    const rect = L.rectangle(bounds, { ...STYLE.building, fillColor: data.categories[b.category] ?? "#999" })
+    // Own pane so the search can dim/restore buildings individually, outside
+    // the blanket overlay-pane dim.
+    const rect = L.rectangle(bounds, {
+      ...STYLE.building,
+      fillColor: data.categories[b.category] ?? "#999",
+      pane: "buildings",
+    })
       .bindTooltip(`<strong>${b.id}</strong> ${b.name}`, { direction: "top", offset: [0, -4] })
       .addTo(buildings);
     const entry = { building: b, rect };
     entries.set(b.id, entry);
 
-    rect.on("mouseover", () => selected?.rect !== rect && rect.setStyle(STYLE.buildingHover));
-    rect.on("mouseout", () => selected?.rect !== rect && rect.setStyle(STYLE.building));
+    // During a search the solver owns building colors, so hover stays out of it.
+    rect.on("mouseover", () => {
+      if (map.getContainer().classList.contains("is-searching")) return;
+      if (selected?.rect !== rect) rect.setStyle(STYLE.buildingHover);
+    });
+    rect.on("mouseout", () => {
+      if (map.getContainer().classList.contains("is-searching")) return;
+      if (selected?.rect !== rect) rect.setStyle(STYLE.building);
+    });
     rect.on("click", (ev) => {
       L.DomEvent.stopPropagation(ev);
       selectBuilding(entry, data);
+      onPick?.(entry.building);
     });
 
     L.marker(toLatLng([b.x, b.y]), {
@@ -182,22 +204,431 @@ function drawPoints(data) {
   return group;
 }
 
-function setupSearch(data, entries) {
-  const input = document.getElementById("building-search");
+// ---------------------------------------------------------------------------
+// Search solver: pick a start and goal, run an algorithm on the backend, then
+// replay its trace (expanded / frontier / visited) step by step on the map.
+// The frontend never re-implements an algorithm; it only animates the trace.
+// ---------------------------------------------------------------------------
+
+// Abbreviations shown on the segmented control; the catalog still drives which
+// algorithms exist, their order and their category.
+const ALGO_SHORT = { bfs: "BFS", dfs: "DFS", ids: "IDS", ucs: "UCS", astar: "A*", greedy: "Greedy" };
+
+// Viz marker styles read the shared --viz-* tokens so colors live only in CSS.
+function vizStyles() {
+  const css = getComputedStyle(document.documentElement);
+  const c = (k) => css.getPropertyValue(k).trim();
+  const base = { color: "#fff", weight: 1.5, opacity: 1, fillOpacity: 0.9 };
+  return {
+    visited: { ...base, radius: 4, weight: 1, fillColor: c("--viz-visited"), fillOpacity: 0.8 },
+    frontier: { ...base, radius: 5, fillColor: c("--viz-frontier") },
+    current: { ...base, radius: 7, weight: 2, fillColor: c("--viz-current"), fillOpacity: 1 },
+    path: { color: c("--viz-path"), weight: 6, opacity: 1, lineCap: "round", lineJoin: "round" },
+    pathCasing: { color: "#ffffff", weight: 11, opacity: 0.95, lineCap: "round", lineJoin: "round" },
+  };
+}
+
+function createSolver(data, nodes, entries) {
+  const el = (id) => document.getElementById(id);
+  const buildingOf = (nodeId) => nodes[nodeId]; // nodes keyed by id, incl. b-* entrances
+  const style = vizStyles();
   const keyOf = (b) => `${b.id} · ${b.name}`;
-  document.getElementById("building-list").innerHTML = data.buildings
+
+  // The search overlay and flags live above the base map in their own panes,
+  // so the base can be dimmed while a search plays without touching either.
+  map.createPane("search");
+  map.getPane("search").style.zIndex = 450;
+  map.createPane("flags");
+  map.getPane("flags").style.zIndex = 610;
+  const searchRenderer = L.svg({ pane: "search" });
+
+  el("building-list").innerHTML = data.buildings
     .map((b) => `<option value="${keyOf(b)}"></option>`)
     .join("");
 
-  input.addEventListener("change", () => {
-    const query = input.value.trim().toLowerCase();
-    if (!query) return;
-    const match =
-      data.buildings.find((b) => keyOf(b).toLowerCase() === query) ??
-      data.buildings.find((b) => b.id.toLowerCase() === query) ??
-      data.buildings.find((b) => b.name.toLowerCase().includes(query));
-    if (match) selectBuilding(entries.get(match.id), data, { fly: true });
+  // --- map overlays -------------------------------------------------------
+  const nodeLayer = L.layerGroup().addTo(map); // frontier / visited / current dots
+  const pathLayer = L.layerGroup().addTo(map); // final path, once found
+  const flagLayer = L.layerGroup().addTo(map); // start / goal flags
+  const markers = new Map(); // nodeId -> circleMarker (created on demand)
+  let active = new Map(); // nodeId -> state class currently applied
+
+  // Buildings start dimmed during a search and are recolored as the search
+  // reaches them; start and goal stay colored throughout.
+  const BUILDING_DIM = { color: "#9aa5b1", weight: 1, opacity: 0.25, fillOpacity: 0.08 };
+  const buildingColored = new Map(); // buildingId -> currently colored?
+  const brightStyle = (b) => ({ ...STYLE.building, fillColor: data.categories[b.category] ?? "#999" });
+
+  // Color = start, goal, and every building whose node is in the visited set.
+  function paintBuildings(step) {
+    const colored = new Set();
+    if (endpoints.start) colored.add(endpoints.start);
+    if (endpoints.goal) colored.add(endpoints.goal);
+    if (step) {
+      for (const id of step.visited) if (id.startsWith("b-")) colored.add(id.slice(2));
+    }
+    for (const [bid, entry] of entries) {
+      const want = colored.has(bid);
+      if (buildingColored.get(bid) === want) continue;
+      entry.rect.setStyle(want ? brightStyle(entry.building) : BUILDING_DIM);
+      buildingColored.set(bid, want);
+    }
+  }
+
+  function restoreBuildings() {
+    for (const [, entry] of entries) entry.rect.setStyle(brightStyle(entry.building));
+    buildingColored.clear();
+  }
+
+  function markerFor(id) {
+    let mk = markers.get(id);
+    if (!mk) {
+      mk = L.circleMarker(nodeLatLng(nodes[id]), { ...style.visited, renderer: searchRenderer });
+      markers.set(id, mk);
+    }
+    return mk;
+  }
+
+  function clearOverlay() {
+    nodeLayer.clearLayers();
+    updatePath([]);
+    active = new Map();
+  }
+
+  // Apply a step by diffing against what is already drawn (fast for long traces).
+  function paint(step) {
+    const desired = new Map();
+    for (const id of step.visited) desired.set(id, "visited");
+    for (const id of step.frontier) desired.set(id, "frontier");
+    desired.set(step.expanded, "current");
+
+    for (const id of [...active.keys()]) {
+      if (!desired.has(id)) {
+        nodeLayer.removeLayer(markers.get(id));
+        active.delete(id);
+      }
+    }
+    for (const [id, cls] of desired) {
+      if (active.get(id) === cls) continue;
+      const mk = markerFor(id).setStyle(style[cls]).setRadius(style[cls].radius);
+      if (!active.has(id)) mk.addTo(nodeLayer);
+      if (cls === "current") mk.bringToFront();
+      active.set(id, cls);
+    }
+  }
+
+  // Persistent path lines updated in place each step, so the current solution
+  // (start -> the node being expanded) animates instead of being redrawn.
+  const pathCasing = L.polyline([], { ...style.pathCasing, renderer: searchRenderer }).addTo(pathLayer);
+  const pathLine = L.polyline([], { ...style.path, renderer: searchRenderer }).addTo(pathLayer);
+  function updatePath(path) {
+    const pts = path.length >= 2 ? path.map((id) => nodeLatLng(nodes[id])) : [];
+    pathCasing.setLatLngs(pts);
+    pathLine.setLatLngs(pts);
+  }
+
+  function drawFlags() {
+    flagLayer.clearLayers();
+    for (const role of ["start", "goal"]) {
+      const id = endpoints[role];
+      if (!id) continue;
+      L.marker(nodeLatLng(buildingOf(`b-${id}`)), {
+        icon: centeredIcon(`route-flag ${role}`, `<span><i>${id}</i></span>`),
+        pane: "flags",
+        interactive: false,
+        keyboard: false,
+      }).addTo(flagLayer);
+    }
+  }
+
+  // --- playback state -----------------------------------------------------
+  const endpoints = { start: null, goal: null };
+  let algo = "bfs";
+  let run = null; // { result, comparison }
+  let index = 0;
+  let playing = false;
+  let timer = null; // requestAnimationFrame id
+  let lastT = 0; // timestamp of the last rendered frame
+
+  // --- algorithm segmented control ---------------------------------------
+  const categoryOf = {}; // algo key -> "blind" | "informed", from the catalog
+  function buildAlgoControls(catalog) {
+    const groups = { blind: el("algo-blind"), informed: el("algo-informed") };
+    for (const a of catalog) {
+      categoryOf[a.key] = a.category;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seg-btn";
+      btn.textContent = ALGO_SHORT[a.key] ?? a.key;
+      btn.title = a.name;
+      btn.setAttribute("aria-pressed", String(a.key === algo));
+      btn.addEventListener("click", () => selectAlgo(a.key));
+      groups[a.category]?.append(btn);
+      btn.dataset.algo = a.key;
+    }
+  }
+
+  function selectAlgo(key) {
+    algo = key;
+    for (const btn of document.querySelectorAll(".seg-btn")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.algo === key));
+    }
+    if (endpoints.start && endpoints.goal) start();
+  }
+
+  // --- endpoints ----------------------------------------------------------
+  function resolveBuilding(text) {
+    const q = text.trim().toLowerCase();
+    if (!q) return null;
+    return (
+      data.buildings.find((b) => keyOf(b).toLowerCase() === q) ??
+      data.buildings.find((b) => b.id.toLowerCase() === q) ??
+      data.buildings.find((b) => b.name.toLowerCase().includes(q)) ??
+      null
+    );
+  }
+
+  function setEndpoint(role, buildingId) {
+    endpoints[role] = buildingId;
+    el(`${role}-input`).value = buildingId
+      ? keyOf(data.buildings.find((b) => b.id === buildingId))
+      : "";
+    drawFlags();
+    refreshRunButton();
+    if (endpoints.start && endpoints.goal) start();
+  }
+
+  // Map click: fill start, then goal; a third click starts a new pair.
+  function pickFromMap(building) {
+    if (!endpoints.start || (endpoints.start && endpoints.goal)) {
+      clearRun();
+      setEndpoint("goal", null);
+      setEndpoint("start", building.id);
+    } else if (building.id !== endpoints.start) {
+      setEndpoint("goal", building.id);
+    }
+  }
+
+  function refreshRunButton() {
+    el("run-btn").disabled = !(endpoints.start && endpoints.goal);
+  }
+
+  // --- run + replay -------------------------------------------------------
+  function setPhase(text, kind) {
+    const badge = el("phase-label");
+    badge.textContent = text;
+    badge.className = `badge${kind ? ` is-${kind}` : ""}`;
+  }
+
+  async function start() {
+    if (!endpoints.start || !endpoints.goal) return;
+    stop();
+    el("transport").hidden = false;
+    el("live-metrics").hidden = false;
+    setPhase("computing", "loading");
+    let payload;
+    try {
+      const url = `/api/search?start=${endpoints.start}&goal=${endpoints.goal}&algo=${algo}`;
+      payload = await (await fetch(url)).json();
+    } catch {
+      setPhase("error");
+      return;
+    }
+    run = payload;
+    map.getContainer().classList.add("is-searching");
+    clearOverlay();
+    const scrub = el("t-scrub");
+    scrub.max = String(run.result.trace.length - 1);
+    renderComparison();
+    goTo(0);
+    play();
+  }
+
+  function clearRun() {
+    stop();
+    run = null;
+    map.getContainer().classList.remove("is-searching");
+    restoreBuildings();
+    clearOverlay();
+    flagLayer.clearLayers();
+    el("transport").hidden = true;
+    el("live-metrics").hidden = true;
+    el("compare-card").hidden = true;
+  }
+
+  function goTo(i) {
+    if (!run) return;
+    const trace = run.result.trace;
+    index = Math.max(0, Math.min(i, trace.length - 1));
+    paint(trace[index]);
+    paintBuildings(trace[index]);
+    updatePath(trace[index].path);
+    const atEnd = index === trace.length - 1;
+    const scrub = el("t-scrub");
+    scrub.value = String(index);
+    const span = Number(scrub.max) || 1;
+    scrub.style.setProperty("--fill", `${(index / span) * 100}%`);
+    renderLiveMetrics(atEnd);
+    if (!playing) setPhase(atEnd ? "done" : "paused", atEnd ? "done" : null);
+  }
+
+  function step(delta) {
+    stop();
+    goTo(index + delta);
+  }
+
+  function play() {
+    if (!run) return;
+    if (index >= run.result.trace.length - 1) goTo(0); // replay from the top
+    playing = true;
+    setPhase("streaming", "running");
+    el("t-play").querySelector("use").setAttribute("href", "#i-pause");
+    lastT = performance.now();
+    timer = requestAnimationFrame(frame);
+  }
+
+  function stop() {
+    playing = false;
+    if (timer) cancelAnimationFrame(timer);
+    timer = null;
+    const use = el("t-play").querySelector("use");
+    if (use) use.setAttribute("href", "#i-play");
+  }
+
+  // A frame-paced clock: advance as many steps as real time allows, so playback
+  // keeps an even cadence regardless of frame rate instead of setTimeout drift.
+  function frame(now) {
+    if (!playing || !run) return;
+    const last = run.result.trace.length - 1;
+    const interval = 1000 / Number(el("t-speed").value);
+    let next = index;
+    let elapsed = now - lastT;
+    while (elapsed >= interval && next < last) {
+      next += 1;
+      elapsed -= interval;
+    }
+    if (next !== index) {
+      lastT = now - elapsed; // keep the remainder so speed stays exact
+      goTo(next);
+    }
+    if (index >= last) {
+      stop();
+      goTo(index); // re-render once stopped so the phase badge reads "done"
+      return;
+    }
+    timer = requestAnimationFrame(frame);
+  }
+
+  function togglePlay() {
+    if (playing) {
+      stop();
+      goTo(index);
+    } else {
+      play();
+    }
+  }
+
+  // --- metrics ------------------------------------------------------------
+  function renderLiveMetrics(atEnd) {
+    const r = run.result;
+    const step = r.trace[index];
+    const rows = [
+      ["Expanded so far", index + 1],
+      ["Frontier size", step.frontier.length],
+    ];
+    if (step.depth_limit !== null && step.depth_limit !== undefined) {
+      rows.push(["Depth limit", step.depth_limit]);
+    }
+    if (atEnd) {
+      rows.push(["Path distance", `${Math.round(r.total_distance_m)} m`]);
+      rows.push(["Path hops", Math.max(0, r.path.length - 1)]);
+      rows.push(["Total expanded", r.nodes_expanded]);
+      rows.push(["Max frontier", r.max_frontier_size]);
+      rows.push(["Time", `${r.elapsed_ms.toFixed(2)} ms`]);
+    }
+    el("live-metrics").innerHTML = rows
+      .map(([k, v]) => `<div><dt>${k}</dt><dd class="mono">${v}</dd></div>`)
+      .join("");
+    el("step-label").textContent = `step ${index + 1} / ${r.trace.length}`;
+  }
+
+  function renderComparison() {
+    const card = el("compare-card");
+    card.hidden = false;
+    const rows = run.comparison;
+    const metric = (key) => rows.map((r) => r[key]);
+    const minOf = (key) => Math.min(...metric(key).filter((v) => v > 0));
+    const best = {
+      total_distance_m: minOf("total_distance_m"),
+      nodes_expanded: minOf("nodes_expanded"),
+      max_frontier_size: minOf("max_frontier_size"),
+    };
+    const nameShort = (k) => ALGO_SHORT[k] ?? k;
+    el("compare-body").innerHTML = rows
+      .map((r) => {
+        const cat = categoryOf[r.algorithm] ?? "informed";
+        const cell = (key, val) =>
+          `<td class="${r[key] === best[key] ? "best" : ""} mono">${val}</td>`;
+        return `<tr data-algo="${r.algorithm}" class="${r.algorithm === algo ? "is-active" : ""}">
+          <td><span class="algo-name"><span class="cat-dot cat-${cat}"></span>${nameShort(r.algorithm)}</span></td>
+          ${cell("nodes_expanded", r.nodes_expanded)}
+          ${cell("total_distance_m", Math.round(r.total_distance_m))}
+          <td class="mono">${Math.max(0, r.path.length - 1)}</td>
+          ${cell("max_frontier_size", r.max_frontier_size)}
+        </tr>`;
+      })
+      .join("");
+    for (const tr of el("compare-body").querySelectorAll("tr")) {
+      tr.addEventListener("click", () => selectAlgo(tr.dataset.algo));
+    }
+  }
+
+  // --- wiring -------------------------------------------------------------
+  el("start-input").addEventListener("change", (e) => {
+    const b = resolveBuilding(e.target.value);
+    setEndpoint("start", b ? b.id : null);
+    if (b) selectBuilding(entries.get(b.id), data, { fly: true });
   });
+  el("goal-input").addEventListener("change", (e) => {
+    const b = resolveBuilding(e.target.value);
+    setEndpoint("goal", b ? b.id : null);
+    if (b) selectBuilding(entries.get(b.id), data, { fly: true });
+  });
+  el("run-btn").addEventListener("click", start);
+  el("route-clear").addEventListener("click", () => {
+    endpoints.start = endpoints.goal = null;
+    el("start-input").value = el("goal-input").value = "";
+    clearRun();
+    refreshRunButton();
+  });
+  el("route-swap").addEventListener("click", () => {
+    const { start: s, goal: g } = endpoints;
+    if (!s && !g) return;
+    endpoints.start = endpoints.goal = null;
+    setEndpoint("start", g);
+    setEndpoint("goal", s);
+  });
+  el("t-play").addEventListener("click", togglePlay);
+  el("t-next").addEventListener("click", () => step(1));
+  el("t-prev").addEventListener("click", () => step(-1));
+  el("t-reset").addEventListener("click", () => step(-index));
+  el("t-scrub").addEventListener("input", (e) => {
+    stop();
+    goTo(Number(e.target.value));
+  });
+  const speed = el("t-speed");
+  const paintSpeedFill = () => {
+    const pct = ((speed.value - speed.min) / (speed.max - speed.min)) * 100;
+    speed.style.setProperty("--fill", `${pct}%`);
+  };
+  speed.addEventListener("input", paintSpeedFill);
+  paintSpeedFill();
+
+  fetch("/api/algorithms")
+    .then((r) => r.json())
+    .then(buildAlgoControls);
+
+  return { setEndpoint, pickFromMap };
 }
 
 function setupDisplayControls(layers, background) {
@@ -243,7 +674,14 @@ async function loadMap() {
     toLatLng([ox, oy]),
     toLatLng([ox + meta.imageWidth, oy + meta.imageHeight]),
   );
-  const background = L.imageOverlay(meta.image, imageBounds, { className: "map-bg" }).addTo(map);
+  // Background lives in its own pane so dimming the base map during a search
+  // (.is-searching) never touches it; its opacity stays slider-controlled.
+  map.createPane("basemap");
+  map.getPane("basemap").style.zIndex = 250;
+  const background = L.imageOverlay(meta.image, imageBounds, {
+    className: "map-bg",
+    pane: "basemap",
+  }).addTo(map);
 
   const minZoom = fitImageZoom(meta.imageWidth, meta.imageHeight);
   map.setMinZoom(minZoom);
@@ -252,7 +690,11 @@ async function loadMap() {
 
   const roads = drawRoads(data);
   const walkways = drawWalkways(data, nodes);
-  const { buildings, labels, entries } = drawBuildings(data);
+  // Buildings render in their own pane so a search can recolor them one by one
+  // while roads, walkways and labels stay dimmed.
+  map.createPane("buildings");
+  map.getPane("buildings").style.zIndex = 420;
+  const { buildings, labels, entries } = drawBuildings(data, (b) => solver?.pickFromMap(b));
   const points = drawPoints(data);
 
   // Insertion order = drawing order: roads, then walkways, then buildings.
@@ -268,7 +710,8 @@ async function loadMap() {
   );
 
   renderLegend(data.categories);
-  setupSearch(data, entries);
+  // Created last so its frontier/visited/path overlay sits on top of the map.
+  solver = createSolver(data, nodes, entries);
 
   const container = map.getContainer();
   const onZoom = () => {

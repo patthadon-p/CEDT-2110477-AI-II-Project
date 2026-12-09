@@ -8,17 +8,102 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- One icon set: 16px stroke glyphs referenced with <use>. No emoji. -->
+  <svg width="0" height="0" class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7V5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6v12M15 12L7 6v12l8-6z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 6v12M9 12l8 6V6l-8 6z"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4"/></symbol>
+    <symbol id="i-start" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/></symbol>
+    <symbol id="i-goal" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4v13M4 14l3 3 3-3M17 20V7M14 10l3-3 3 3"/></symbol>
+    <symbol id="i-clear" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
+  </svg>
+
   <div class="app">
     <aside class="sidebar">
       <header class="sidebar-header">
         <h1>Chula Campus Map</h1>
-        <p class="muted">Buildings are nodes, walkways are edges.</p>
+        <p class="muted">Watch six search algorithms find a route. Buildings are nodes, walkways are edges.</p>
       </header>
 
-      <section class="card">
-        <label class="card-title" for="building-search">Find a building</label>
-        <input id="building-search" type="search" list="building-list" placeholder="Name or ID, e.g. A9" autocomplete="off">
+      <section class="card" id="route-card">
+        <div class="card-title-row">
+          <h2 class="card-title">Route search</h2>
+          <button type="button" id="route-clear" class="btn btn-ghost btn-icon" title="Clear start and goal">
+            <svg class="icon"><use href="#i-clear"/></svg>
+          </button>
+        </div>
+
+        <div class="endpoints">
+          <div class="endpoint" data-role="start">
+            <svg class="icon endpoint-icon"><use href="#i-start"/></svg>
+            <input id="start-input" class="endpoint-input" list="building-list" placeholder="Start — click the map or type" autocomplete="off">
+          </div>
+          <button type="button" id="route-swap" class="btn btn-ghost btn-icon" title="Swap start and goal">
+            <svg class="icon"><use href="#i-swap"/></svg>
+          </button>
+          <div class="endpoint" data-role="goal">
+            <svg class="icon endpoint-icon"><use href="#i-goal"/></svg>
+            <input id="goal-input" class="endpoint-input" list="building-list" placeholder="Goal — click the map or type" autocomplete="off">
+          </div>
+        </div>
         <datalist id="building-list"></datalist>
+
+        <fieldset class="algo-group">
+          <legend>Blind search</legend>
+          <div class="segmented" id="algo-blind"></div>
+        </fieldset>
+        <fieldset class="algo-group">
+          <legend>Informed search</legend>
+          <div class="segmented" id="algo-informed"></div>
+        </fieldset>
+
+        <button type="button" id="run-btn" class="btn btn-primary btn-block" disabled>
+          Run search
+        </button>
+
+        <div class="transport" id="transport" hidden>
+          <div class="transport-row">
+            <button type="button" id="t-reset" class="btn btn-ghost btn-icon" title="Reset to start"><svg class="icon"><use href="#i-reset"/></svg></button>
+            <button type="button" id="t-prev" class="btn btn-ghost btn-icon" title="Step back"><svg class="icon"><use href="#i-prev"/></svg></button>
+            <button type="button" id="t-play" class="btn btn-primary btn-icon" title="Play / pause"><svg class="icon"><use href="#i-play"/></svg></button>
+            <button type="button" id="t-next" class="btn btn-ghost btn-icon" title="Step forward"><svg class="icon"><use href="#i-next"/></svg></button>
+            <label class="speed">
+              <span class="muted">Speed</span>
+              <input id="t-speed" class="range" type="range" min="1" max="60" step="1" value="18">
+            </label>
+          </div>
+          <div class="scrub">
+            <input id="t-scrub" class="range" type="range" min="0" max="0" step="1" value="0">
+            <div class="progress-meta">
+              <span id="step-label" class="mono">step 0 / 0</span>
+              <span id="phase-label" class="badge">idle</span>
+            </div>
+          </div>
+        </div>
+
+        <dl class="live-metrics" id="live-metrics" hidden></dl>
+      </section>
+
+      <section class="card" id="compare-card" hidden>
+        <h2 class="card-title">Comparison (same start &amp; goal)</h2>
+        <div class="table-wrap">
+          <table class="compare">
+            <thead>
+              <tr>
+                <th scope="col">Algorithm</th>
+                <th scope="col" title="Nodes expanded">Exp.</th>
+                <th scope="col" title="Path distance in meters">Dist</th>
+                <th scope="col" title="Edges in the path">Hops</th>
+                <th scope="col" title="Maximum frontier size">Max&nbsp;F</th>
+              </tr>
+            </thead>
+            <tbody id="compare-body"></tbody>
+          </table>
+        </div>
+        <p class="muted compare-hint">Click a row to replay that algorithm.</p>
       </section>
 
       <section class="card" id="info-card">
@@ -27,6 +112,14 @@
 
       <section class="card">
         <h2 class="card-title">Legend</h2>
+        <ul class="legend" id="search-legend">
+          <li><span class="dot dot-start"></span>Start</li>
+          <li><span class="dot dot-goal"></span>Goal</li>
+          <li><span class="dot dot-current"></span>Expanding now</li>
+          <li><span class="dot dot-frontier"></span>Frontier (queued)</li>
+          <li><span class="dot dot-visited"></span>Visited</li>
+          <li><span class="dot dot-path"></span>Final path</li>
+        </ul>
         <ul class="legend" id="legend-categories"></ul>
         <ul class="legend">
           <li><svg class="legend-line" viewBox="0 0 36 12"><line x1="2" y1="6" x2="34" y2="6" class="ll-casing"/><line x1="2" y1="6" x2="34" y2="6" class="ll-walk"/></svg>Walkway</li>

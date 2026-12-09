@@ -1,5 +1,75 @@
-"""Search algorithms. Blind: DFS, BFS, IDS. Informed: UCS, A*, Greedy."""
+"""Search algorithms. Blind: DFS, BFS, IDS. Informed: UCS, A*, Greedy.
+
+The registry is the single source of truth for which algorithms exist, their
+display names and category. The API and the frontend both read from it so the
+two never drift.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from time import perf_counter
+from typing import TYPE_CHECKING
 
 from chula_map.search.base import SearchResult, SearchStep
+from chula_map.search.blind import bfs, dfs, ids
+from chula_map.search.informed import astar, greedy, ucs
 
-__all__ = ["SearchResult", "SearchStep"]
+if TYPE_CHECKING:
+    from chula_map.graph import CampusGraph
+
+SearchFn = Callable[["CampusGraph", str, str], SearchResult]
+
+
+@dataclass(frozen=True)
+class Algorithm:
+    key: str
+    name: str
+    category: str  # "blind" | "informed"
+    fn: SearchFn
+
+
+ALGORITHMS: dict[str, Algorithm] = {
+    algo.key: algo
+    for algo in (
+        Algorithm("bfs", "Breadth-First", "blind", bfs),
+        Algorithm("dfs", "Depth-First", "blind", dfs),
+        Algorithm("ids", "Iterative Deepening", "blind", ids),
+        Algorithm("ucs", "Uniform Cost", "informed", ucs),
+        Algorithm("astar", "A*", "informed", astar),
+        Algorithm("greedy", "Greedy Best-First", "informed", greedy),
+    )
+}
+
+
+def algorithm_catalog() -> list[dict[str, str]]:
+    """Metadata for the UI; no functions. Blind modes first, then informed."""
+    return [{"key": a.key, "name": a.name, "category": a.category} for a in ALGORITHMS.values()]
+
+
+def run(graph: CampusGraph, algo_key: str, start_building: str, goal_building: str) -> SearchResult:
+    """Run one algorithm between two building ids (e.g. 'A1'), timing it."""
+    algo = ALGORITHMS[algo_key]
+    start = graph.building_node_id(start_building)
+    goal = graph.building_node_id(goal_building)
+    t0 = perf_counter()
+    result = algo.fn(graph, start, goal)
+    result.elapsed_ms = round((perf_counter() - t0) * 1000, 3)
+    return result
+
+
+def run_all(graph: CampusGraph, start_building: str, goal_building: str) -> dict[str, SearchResult]:
+    """Run every algorithm for one pair, keyed by algorithm key."""
+    return {key: run(graph, key, start_building, goal_building) for key in ALGORITHMS}
+
+
+__all__ = [
+    "ALGORITHMS",
+    "Algorithm",
+    "SearchResult",
+    "SearchStep",
+    "algorithm_catalog",
+    "run",
+    "run_all",
+]
