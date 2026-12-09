@@ -4,15 +4,31 @@ An interactive map of the Chulalongkorn University campus. Buildings are **nodes
 
 Course project for **2110477 Artificial Intelligence II** (CEDT).
 
-## Features (planned)
+## Features
 
 1. **Interactive map**: shows every building and route. Click a building to see general information about it.
-2. **Game modes**:
-   - **Blind Search game**: `DFS`, `BFS`, `IDS`
-   - **Informed Search game**: `Uniform Cost Search`, `A*`, `Greedy Best-First`
-   - Game rules and settings are still to be decided.
-3. **Visualization**: animates each algorithm's search step by step (expanded node, frontier, visited set), then shows the final path.
-4. **Comparison**: compares the algorithms on metrics such as buildings visited (nodes expanded), time taken, total path distance, path length and maximum frontier size.
+2. **Six search algorithms**, run on the backend over the campus graph:
+   - **Blind**: `BFS`, `DFS`, `IDS`
+   - **Informed**: `Uniform Cost Search`, `A*`, `Greedy Best-First`
+3. **Step-by-step visualization**: pick a start and goal (click the map, or type in the sidebar), then watch the chosen algorithm expand nodes one at a time — current node, frontier, visited set — and draw the final path. Full transport controls: play/pause, step forward/back, reset, scrub and a speed slider.
+4. **Comparison**: every run also computes the other five algorithms and fills a table comparing nodes expanded, path distance, path hops and maximum frontier size, with the best value in each column highlighted. Click a row to replay that algorithm.
+
+> The two **game modes** (scoring, win conditions, rounds) are still to be decided. What ships today is the algorithm playground and comparison the modes will build on — no game rules are invented here.
+
+## Algorithms
+
+All six are plain graph searches over `CampusGraph`; they differ only in how the frontier is ordered. Each returns a `SearchResult` (see `src/chula_map/search/base.py`) with the final path, the metrics, and a `trace` of `SearchStep`s the frontend replays.
+
+| Key | Algorithm | Frontier order | Optimal? |
+|-----|-----------|----------------|----------|
+| `bfs` | Breadth-First | FIFO queue | Fewest **hops** |
+| `dfs` | Depth-First | LIFO stack | No |
+| `ids` | Iterative Deepening | depth-limited DFS, limit 0,1,2,… | Fewest **hops** |
+| `ucs` | Uniform Cost | priority `g` (path cost) | Fewest **meters** |
+| `astar` | A* | priority `g + h` | Fewest **meters** |
+| `greedy` | Greedy Best-First | priority `h` (estimate to goal) | No |
+
+`h` is the straight-line distance to the goal (`graph.heuristic`), admissible because every edge is at least as long as the straight line between its endpoints — so UCS and A* return the true shortest route. A* never expands more nodes than UCS (a test checks this). IDS re-runs its search from scratch at each growing depth limit, so its `nodes_expanded` and `trace` are much larger than the others — that re-expansion is the price it pays for DFS-sized memory, and the comparison table makes it visible.
 
 ## Tech stack
 
@@ -45,6 +61,31 @@ uv add <package>                                       # add a runtime dependenc
 uv add --dev <package>                                 # add a dev dependency
 ```
 
+## HTTP API
+
+All endpoints live under `/api/*`; the static frontend is served from `/`.
+
+| Endpoint | Returns |
+|----------|---------|
+| `GET /api/health` | `{"status": "ok"}` |
+| `GET /api/map` | the raw `cu-map.json` for rendering |
+| `GET /api/algorithms` | the algorithm catalog `[{key, name, category}]` the UI builds its controls from |
+| `GET /api/search?start=<id>&goal=<id>&algo=<key>` | the selected algorithm's full result **with** its trace, plus a trace-free metrics row for **all six** (`{"result": …, "comparison": […]}`) |
+
+`start`/`goal` are building ids (e.g. `A1`); an unknown building or algorithm returns `404`. One request drives one run of the animation and the whole comparison table.
+
+## Web / UI build
+
+The frontend is plain HTML/CSS/JS (no build step) and follows a small, fixed design system so the sidebar reads as one surface:
+
+- **Tokens** — shadcn/ui naming in the `:root` of `static/style.css`: `--background`, `--card`, `--foreground`, `--border`, and a single accent `--primary` (with `--primary-foreground`, `--radius`). Components (card, button, segmented control, badge, table, slider) mirror [ui.shadcn.com](https://ui.shadcn.com).
+- **Spacing** — a 4 / 8 / 16 / 24 scale via `--space-1/2/4/6`. Controls share `--control-h` (32px) so rows line up at equal heights (transport buttons, metric rows, table rows).
+- **One icon set** — a single inline-SVG sprite of 16px stroke glyphs (`#i-play`, `#i-next`, …) defined once in `index.html` and referenced with `<use>`. No emoji are used as icons.
+- **One accent, no decoration** — colour comes only from `--primary`; no gradient text and no glow. The search-visualization colours (`--viz-start/goal/current/frontier/visited/path`) are *data* colours, in the same spirit as the building-category colours, not extra UI accents; the final path reuses `--primary`.
+- **AI run states** — the run badge shows the asynchronous states of a search the way a streaming AI action does: a pulsing **computing** (loading) while the backend runs, **streaming** while the trace animates, and **done** when the goal is reached. A search needs no approval step, so that state is intentionally absent.
+
+To restyle, change the tokens in `static/style.css`; the colours there are the single source (the map overlay reads `--viz-*` at runtime).
+
 ## Project layout
 
 ```
@@ -52,11 +93,17 @@ data/cu-map.json            # campus map + graph data (see below)
 data/chula-map-full.png     # original campus map poster (coordinate reference)
 scripts/crop_map_image.py   # builds the website background from the poster
 src/chula_map/
-  app.py                    # FastAPI app: JSON API + serves static frontend
+  app.py                    # FastAPI app: JSON API (/api/*) + serves static frontend
   graph.py                  # CampusGraph (nodes/edges, straight-line heuristic)
-  search/                   # search algorithms + shared SearchResult/SearchStep trace types
+  search/
+    base.py                 # SearchResult / SearchStep trace contract + path helpers
+    blind.py                # BFS, DFS, IDS
+    informed.py             # UCS, A*, Greedy (shared best-first core)
+    __init__.py             # algorithm registry + run / run_all
   static/                   # frontend (index.html, app.js, style.css)
 tests/
+  test_graph.py             # graph + data invariants
+  test_search.py            # algorithm correctness, trace invariants, API
 ```
 
 ## Campus data (`data/cu-map.json`)
