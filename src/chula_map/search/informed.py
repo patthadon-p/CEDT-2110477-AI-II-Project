@@ -19,6 +19,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from chula_map.search.base import (
+    FringeEntry,
     SearchResult,
     SearchStep,
     path_distance,
@@ -44,13 +45,18 @@ def _best_first(
     counter = itertools.count()  # tie-break so heap never compares node ids
     g_cost: dict[str, float] = {start: 0.0}
     parent: dict[str, str | None] = {start: None}
-    frontier: list[tuple[float, int, str]] = [(key(0.0, start), next(counter), start)]
+    pushed_at: dict[str, int] = {start: next(counter)}  # counter of each node's live heap entry
+    frontier: list[tuple[float, int, str]] = [(key(0.0, start), pushed_at[start], start)]
     in_frontier = {start}
     explored: set[str] = set()
     visited: list[str] = []
     trace: list[SearchStep] = []
     max_frontier = 1
     found = False
+
+    def entry(n: str) -> FringeEntry:
+        g, h = g_cost[n], graph.heuristic(n, goal)
+        return FringeEntry(n, g=round(g, 1), h=round(h, 1), f=round(g + h, 1))
 
     while frontier:
         _, _, node = heapq.heappop(frontier)
@@ -69,17 +75,19 @@ def _best_first(
                 if not seen or (relax and tentative < g_cost[nid]):
                     g_cost[nid] = tentative
                     parent[nid] = node
-                    heapq.heappush(frontier, (key(tentative, nid), next(counter), nid))
+                    pushed_at[nid] = next(counter)
+                    heapq.heappush(frontier, (key(tentative, nid), pushed_at[nid], nid))
                     in_frontier.add(nid)
 
-        # Show the frontier ordered the way the queue will pop it.
-        ordered = sorted(in_frontier, key=lambda n: key(g_cost[n], n))
+        # Show the frontier ordered exactly the way the heap will pop it.
+        ordered = sorted(in_frontier, key=lambda n: (key(g_cost[n], n), pushed_at[n]))
         trace.append(
             SearchStep(
                 expanded=node,
-                frontier=ordered,
+                frontier=[entry(n) for n in ordered],
                 visited=list(visited),
                 path=reconstruct_path(parent, node),
+                expanded_entry=entry(node),
             )
         )
         max_frontier = max(max_frontier, len(in_frontier))

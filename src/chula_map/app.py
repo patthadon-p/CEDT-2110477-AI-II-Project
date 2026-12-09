@@ -39,7 +39,7 @@ def campus_map() -> dict:
 
 @app.get("/api/algorithms")
 def algorithms() -> list[dict]:
-    """The algorithm catalog (key, name, category) the frontend builds its UI from."""
+    """The algorithm catalog (key, name, category, fringe, priority) the UI builds from."""
     return search.algorithm_catalog()
 
 

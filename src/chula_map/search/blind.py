@@ -12,6 +12,7 @@ from collections import deque
 from typing import TYPE_CHECKING
 
 from chula_map.search.base import (
+    FringeEntry,
     SearchResult,
     SearchStep,
     path_distance,
@@ -52,12 +53,15 @@ def _frontier_search(
                     parent[nid] = node
                     frontier.append(nid)
 
+        # Pop order: a queue pops from the front, a stack from the top (the end).
+        order = reversed(frontier) if lifo else frontier
         trace.append(
             SearchStep(
                 expanded=node,
-                frontier=list(frontier),
+                frontier=[FringeEntry(n) for n in order],
                 visited=list(visited),
                 path=reconstruct_path(parent, node),
+                expanded_entry=FringeEntry(node),
             )
         )
         max_frontier = max(max_frontier, len(frontier))
@@ -88,83 +92,75 @@ def dfs(graph: CampusGraph, start: str, goal: str) -> SearchResult:
     return _frontier_search(graph, start, goal, lifo=True, algorithm="dfs")
 
 
-class _IdsState:
-    """Mutable bookkeeping for one iterative-deepening iteration."""
+def _depth_limited(
+    graph: CampusGraph, start: str, goal: str, limit: int
+) -> tuple[list[SearchStep], list[str] | None, int]:
+    """One IDS iteration: depth-limited DFS with an explicit LIFO stack.
 
-    def __init__(self, start: str, limit: int) -> None:
-        self.limit = limit
-        self.parent: dict[str, str | None] = {start: None}
-        self.best_depth: dict[str, int] = {}  # shallowest depth each node reached this round
-        self.path: list[str] = []  # root -> current node (the frontier we display)
-        self.visited: list[str] = []  # expansion order this round, for the trace
-        self.trace: list[SearchStep] = []
-        self.expanded = 0
-        self.max_frontier = 0
+    Each stack entry carries its own path, so the fringe shows exactly the nodes
+    still waiting (with their depth), as a hand-worked DLS does. Cycles are cut
+    against the entry's path, and `best_depth` skips pushing a node already
+    pushed at an equal or shallower depth this round. That avoids enumerating
+    every route while keeping the fewest-hop guarantee.
+    """
+    stack: list[tuple[str, int, list[str]]] = [(start, 0, [start])]
+    best_depth = {start: 0}
+    visited: list[str] = []
+    trace: list[SearchStep] = []
+    max_frontier = 1
 
-
-def _dls(graph: CampusGraph, node: str, depth: int, goal: str, s: _IdsState) -> bool:
-    """Depth-limited DFS. Cycles are cut by the active path; best_depth pruning
-    stops us re-walking a node we already reached at an equal-or-shallower depth,
-    which keeps the fewest-hop guarantee without enumerating every route."""
-    s.path.append(node)
-    s.visited.append(node)
-    s.best_depth[node] = depth
-    s.expanded += 1
-    s.max_frontier = max(s.max_frontier, len(s.path))
-    s.trace.append(
-        SearchStep(
-            expanded=node,
-            frontier=list(s.path),
-            visited=list(s.visited),
-            path=list(s.path),  # root -> current node is the active search path
-            depth_limit=s.limit,
+    while stack:
+        node, depth, path = stack.pop()
+        visited.append(node)
+        if node != goal and depth < limit:
+            # Push in reverse so the smallest id ends up on top and pops first.
+            for nid, _ in reversed(graph.neighbors(node)):
+                if nid in path or best_depth.get(nid, depth + 2) <= depth + 1:
+                    continue
+                best_depth[nid] = depth + 1
+                stack.append((nid, depth + 1, [*path, nid]))
+        trace.append(
+            SearchStep(
+                expanded=node,
+                frontier=[FringeEntry(n, depth=d) for n, d, _ in reversed(stack)],
+                visited=list(visited),
+                path=path,
+                depth_limit=limit,
+                expanded_entry=FringeEntry(node, depth=depth),
+            )
         )
-    )
-    if node == goal:
-        return True
-    if depth < s.limit:
-        for nid, _ in graph.neighbors(node):
-            if nid in s.path:  # would form a cycle with the active path
-                continue
-            if s.best_depth.get(nid, depth + 2) <= depth + 1:  # reached as shallow already
-                continue
-            s.parent[nid] = node
-            if _dls(graph, nid, depth + 1, goal, s):
-                return True
-    s.path.pop()
-    return False
+        max_frontier = max(max_frontier, len(stack))
+        if node == goal:
+            return trace, path, max_frontier
+    return trace, None, max_frontier
 
 
 def ids(graph: CampusGraph, start: str, goal: str) -> SearchResult:
     """Iterative deepening: a depth-limited DFS whose limit grows 0, 1, 2, ...
     until the goal is found. Each iteration starts fresh (so shallow nodes are
-    re-expanded every round), which is what lets IDS run in DFS-sized memory
-    while still returning a fewest-hop path, like BFS.
+    re-expanded every round), which is how IDS keeps a DFS-sized fringe while
+    still returning a fewest-hop path, like BFS.
     """
     trace: list[SearchStep] = []
-    nodes_expanded = 0
     max_frontier = 0
-    found = False
     path: list[str] = []
 
     for limit in range(len(graph.nodes)):
-        s = _IdsState(start, limit)
-        found = _dls(graph, start, 0, goal, s)
-        trace.extend(s.trace)
-        nodes_expanded += s.expanded
-        max_frontier = max(max_frontier, s.max_frontier)
-        if found:
-            path = reconstruct_path(s.parent, goal)
+        steps, found_path, frontier_peak = _depth_limited(graph, start, goal, limit)
+        trace.extend(steps)
+        max_frontier = max(max_frontier, frontier_peak)
+        if found_path is not None:
+            path = found_path
             break
 
     return SearchResult(
         algorithm="ids",
         start=start,
         goal=goal,
-        found=found,
+        found=bool(path),
         path=path,
         total_distance_m=round(path_distance(graph, path), 1),
-        nodes_expanded=nodes_expanded,
+        nodes_expanded=len(trace),
         max_frontier_size=max_frontier,
         trace=trace,
     )

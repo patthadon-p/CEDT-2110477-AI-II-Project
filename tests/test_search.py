@@ -103,6 +103,18 @@ def test_catalog_lists_six_algorithms_by_category() -> None:
     assert informed == {"ucs", "astar", "greedy"}
 
 
+def test_catalog_describes_each_fringe() -> None:
+    fringe = {a["key"]: (a["fringe"], a["priority"]) for a in search.algorithm_catalog()}
+    assert fringe == {
+        "bfs": ("queue", None),
+        "dfs": ("stack", None),
+        "ids": ("stack", None),
+        "ucs": ("priority", "g"),
+        "astar": ("priority", "f"),
+        "greedy": ("priority", "h"),
+    }
+
+
 # --- Correctness on a graph with a known answer --------------------------
 
 
@@ -196,6 +208,53 @@ def test_ids_trace_marks_the_depth_limit(campus: CampusGraph) -> None:
 
 
 @pytest.mark.parametrize("key", list(search.ALGORITHMS))
+@pytest.mark.parametrize(("start", "goal"), PAIRS)
+def test_frontier_is_listed_in_pop_order(
+    campus: CampusGraph, key: str, start: str, goal: str
+) -> None:
+    # The fringe strip shows frontier[0] as "next out", so it must be what pops next.
+    trace = search.run(campus, key, start, goal).trace
+    for step, nxt in zip(trace, trace[1:], strict=False):
+        if step.frontier:
+            assert nxt.expanded == step.frontier[0].id
+        assert step.expanded_entry is not None and step.expanded_entry.id == step.expanded
+
+
+@pytest.mark.parametrize("key", ["ucs", "astar", "greedy"])
+def test_informed_fringe_carries_g_h_f_sorted_by_priority(campus: CampusGraph, key: str) -> None:
+    priority = search.ALGORITHMS[key].priority
+    for step in search.run(campus, key, "A6", "C97").trace:
+        for e in [step.expanded_entry, *step.frontier]:
+            assert e.g is not None and e.h is not None and e.f is not None
+            assert e.f == pytest.approx(e.g + e.h, abs=0.11)
+            assert e.h == pytest.approx(campus.heuristic(e.id, "b-C97"), abs=0.05)
+        values = [getattr(e, priority) for e in step.frontier]
+        assert values == sorted(values)
+
+
+@pytest.mark.parametrize("key", ["bfs", "dfs", "ids"])
+def test_blind_fringe_has_no_costs(campus: CampusGraph, key: str) -> None:
+    for step in search.run(campus, key, "A1", "A32").trace:
+        assert all(e.g is None and e.h is None and e.f is None for e in step.frontier)
+
+
+def test_ids_fringe_is_a_depth_limited_stack(campus: CampusGraph) -> None:
+    result = search.run(campus, "ids", "A1", "A32")
+    for step in result.trace:
+        assert step.expanded_entry.depth == len(step.path) - 1
+        assert all(0 < e.depth <= step.depth_limit for e in step.frontier)
+    # Each new iteration restarts from the start with an empty history.
+    restarts = [
+        b
+        for a, b in zip(result.trace, result.trace[1:], strict=False)
+        if b.depth_limit != a.depth_limit
+    ]
+    assert restarts and all(
+        step.expanded == "b-A1" and step.visited == ["b-A1"] for step in restarts
+    )
+
+
+@pytest.mark.parametrize("key", list(search.ALGORITHMS))
 def test_runs_are_deterministic(campus: CampusGraph, key: str) -> None:
     a = search.run(campus, key, "A6", "C97")
     b = search.run(campus, key, "A6", "C97")
@@ -210,6 +269,7 @@ def test_api_algorithms_lists_catalog() -> None:
     client = TestClient(app)
     body = client.get("/api/algorithms").json()
     assert [a["key"] for a in body] == ["bfs", "dfs", "ids", "ucs", "astar", "greedy"]
+    assert {a["key"]: a["priority"] for a in body}["astar"] == "f"
 
 
 def test_api_search_returns_trace_and_comparison() -> None:
@@ -219,6 +279,8 @@ def test_api_search_returns_trace_and_comparison() -> None:
     assert body["result"]["trace"], "selected algorithm ships its trace"
     assert len(body["comparison"]) == 6
     assert all("trace" not in row for row in body["comparison"]), "comparison rows are trace-free"
+    first = body["result"]["trace"][1]["frontier"][0]
+    assert set(first) == {"id", "g", "h", "f", "depth"}, "fringe blocks ship their values"
 
 
 def test_api_search_rejects_unknown_inputs() -> None:
