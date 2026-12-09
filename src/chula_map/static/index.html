@@ -12,8 +12,9 @@
   <svg width="0" height="0" class="icon-sprite" aria-hidden="true" focusable="false">
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7V5z"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
-    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6v12M15 12L7 6v12l8-6z"/></symbol>
-    <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 6v12M9 12l8 6V6l-8 6z"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 6v12M9 12l8 6V6l-8 6z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M18 6v12M15 12L7 6v12l8-6z"/></symbol>
+    
     <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4"/></symbol>
     <symbol id="i-start" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/></symbol>
     <symbol id="i-goal" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
@@ -144,7 +145,34 @@
       </section>
     </aside>
 
-    <main id="map" aria-label="Campus map"></main>
+    <div class="map-col">
+      <main id="map" aria-label="Campus map"></main>
+
+      <!-- Fringe strip: the search's fringe as a row of blocks, next-out first. -->
+      <section class="fringe" id="fringe" aria-label="Fringe" hidden>
+        <div class="fringe-head">
+          <h2 class="fringe-title" title="Also called the frontier">Fringe</h2>
+          <span class="fringe-kind" id="fringe-kind"></span>
+          <span class="fringe-count mono" id="fringe-count"></span>
+          <span class="fringe-limit mono" id="fringe-limit" hidden></span>
+          <span class="fringe-note" id="fringe-note" hidden></span>
+        </div>
+        <div class="fringe-lane">
+          <div class="fringe-out">
+            <span class="fringe-cap">Expanded</span>
+            <div class="fringe-out-row">
+              <div id="fringe-expanded"></div>
+              <span class="fringe-arrow" aria-hidden="true">&larr;</span>
+            </div>
+          </div>
+          <div class="fringe-queue">
+            <span class="fringe-cap" id="fringe-next-cap">next out &darr;</span>
+            <div class="fringe-blocks" id="fringe-blocks"></div>
+          </div>
+        </div>
+        <div class="fringe-keys" id="fringe-keys"></div>
+      </section>
+    </div>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

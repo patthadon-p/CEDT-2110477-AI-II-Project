@@ -225,6 +225,137 @@ function vizStyles() {
     current: { ...base, radius: 7, weight: 2, fillColor: c("--viz-current"), fillOpacity: 1 },
     path: { color: c("--viz-path"), weight: 6, opacity: 1, lineCap: "round", lineJoin: "round" },
     pathCasing: { color: "#ffffff", weight: 11, opacity: 0.95, lineCap: "round", lineJoin: "round" },
+    // A fringe node pointed at from its block in the fringe strip.
+    hover: { ...base, radius: 9, weight: 3, color: c("--primary"), fillColor: c("--viz-frontier") },
+  };
+}
+
+// Short block labels for the fringe strip: building entrances read as their
+// building id, gates and stations by kind, walkway junctions by node id.
+function nodeLabel(id) {
+  if (id.startsWith("b-")) return id.slice(2);
+  if (id.startsWith("gate-")) return `Gate ${id.slice(5)}`;
+  if (id.startsWith("bts-")) return "BTS";
+  if (id.startsWith("mrt-")) return "MRT";
+  return id;
+}
+
+const escapeHtml = (v) =>
+  String(v).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+
+// The fringe strip under the map. It renders one trace step as a row of
+// blocks in pop order (frontier[0] is next out). Everything algorithm-specific
+// comes from the catalog entry (fringe kind, priority key) and from which
+// values the entries carry, never from the algorithm's key.
+function createFringeStrip(nodes, { onHover }) {
+  const el = (id) => document.getElementById(id);
+  const root = el("fringe");
+  const KIND = {
+    queue: "Queue · front → back",
+    stack: "Stack · top → bottom",
+    priority: (key) => `Priority queue · lowest ${key} first`,
+  };
+  let hovered = null;
+
+  const titleOf = (id) => {
+    const n = nodes[id];
+    return n?.name ? `${n.name} (${id})` : id;
+  };
+
+  function block(e, cls, { key, oldG } = {}) {
+    let vals = "";
+    if (e.g !== null && e.g !== undefined) {
+      const row = (name, v, old) =>
+        `<span class="${name === key ? "is-key" : ""}">${name}</span>` +
+        `<span>${old !== undefined ? `<s>${Math.round(old)}</s>` : ""}${Math.round(v)}</span>`;
+      vals = `<div class="blk-vals mono">${row("g", e.g, oldG)}${row("h", e.h)}${row("f", e.f)}</div>`;
+    }
+    const depth = e.depth !== null && e.depth !== undefined ? `<span class="blk-depth mono" title="Depth">d${e.depth}</span>` : "";
+    const hov = e.id === hovered ? " is-hover" : "";
+    return `<div class="blk ${cls}${hov}" data-id="${escapeHtml(e.id)}" title="${escapeHtml(titleOf(e.id))}">${depth}<div class="blk-name">${escapeHtml(nodeLabel(e.id))}</div>${vals}</div>`;
+  }
+
+  function render({ step, prev, meta, goal, atEnd }) {
+    const key = meta?.priority ?? null;
+    const kind = meta ? KIND[meta.fringe] : null;
+    el("fringe-kind").textContent = typeof kind === "function" ? kind(key) : (kind ?? "");
+    root.classList.toggle("is-informed", step.expanded_entry?.g !== null && step.expanded_entry?.g !== undefined);
+    const n = step.frontier.length;
+    el("fringe-count").textContent = `${n} ${n === 1 ? "node" : "nodes"}`;
+
+    const limit = el("fringe-limit");
+    const hasLimit = step.depth_limit !== null && step.depth_limit !== undefined;
+    limit.hidden = !hasLimit;
+    if (hasLimit) limit.textContent = `depth limit ${step.depth_limit}`;
+
+    // Compare with the previous step of the same iteration (IDS restarts empty).
+    const sameRound = prev && prev.depth_limit === step.depth_limit;
+    const before = new Map(sameRound ? prev.frontier.map((e) => [e.id, e]) : []);
+    const note = el("fringe-note");
+    note.classList.toggle("is-goal", step.expanded === goal);
+    if (step.expanded === goal) {
+      note.hidden = false;
+      note.textContent = "Goal reached: the search stops here";
+    } else if (hasLimit && !sameRound) {
+      note.hidden = false;
+      note.textContent = `New iteration: fringe restarted from ${nodeLabel(step.expanded)}`;
+    } else {
+      note.hidden = true;
+    }
+
+    const exp = step.expanded_entry ?? { id: step.expanded };
+    el("fringe-expanded").innerHTML = block(exp, step.expanded === goal ? "is-goal" : "is-current", { key });
+
+    // Once the goal is expanded nothing else comes out, so no block is "next".
+    const done = step.expanded === goal;
+    el("fringe-next-cap").textContent = n && !done ? "next out ↓" : "";
+    el("fringe-blocks").innerHTML = n
+      ? step.frontier
+          .map((e, i) => {
+            const was = before.get(e.id);
+            const cheaper = was && was.g !== null && was.g !== undefined && e.g < was.g;
+            const cls = [i === 0 && !done ? "is-next" : "", sameRound && !was ? "is-new" : "", cheaper ? "is-updated" : ""];
+            return block(e, cls.join(" ").trim(), { key, oldG: cheaper ? was.g : undefined });
+          })
+          .join("")
+      : `<div class="fringe-empty">${atEnd && step.expanded !== goal ? "Fringe is empty: no route to the goal." : "Fringe is empty."}</div>`;
+
+    el("fringe-keys").innerHTML =
+      '<span><i class="k-next"></i>next out</span><span><i class="k-new"></i>added this step</span>' +
+      (key ? `<span><i class="k-upd"></i>cheaper route found (old g crossed out)</span><span>sorted by <b>${key}</b></span>` : "") +
+      (hasLimit ? "<span>d = depth from the start</span>" : "");
+  }
+
+  function highlight(id) {
+    hovered = id;
+    for (const b of root.querySelectorAll(".fringe-blocks .blk")) {
+      const on = b.dataset.id === id;
+      b.classList.toggle("is-hover", on);
+      if (on) b.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
+
+  const blocks = el("fringe-blocks");
+  blocks.addEventListener("mouseover", (e) => {
+    const b = e.target.closest(".blk");
+    if (b && b.dataset.id !== hovered) {
+      highlight(b.dataset.id);
+      onHover(b.dataset.id);
+    }
+  });
+  blocks.addEventListener("mouseleave", () => {
+    highlight(null);
+    onHover(null);
+  });
+
+  return {
+    render,
+    highlight,
+    show(on) {
+      if (root.hidden === !on) return;
+      root.hidden = !on;
+      if (!on) hovered = null;
+    },
   };
 }
 
@@ -284,10 +415,36 @@ function createSolver(data, nodes, entries) {
     let mk = markers.get(id);
     if (!mk) {
       mk = L.circleMarker(nodeLatLng(nodes[id]), { ...style.visited, renderer: searchRenderer });
+      // Hovering a fringe dot points out its block in the fringe strip.
+      mk.on("mouseover", () => {
+        if (active.get(id) !== "frontier") return;
+        hoverNode(id);
+        fringe.highlight(id);
+      });
+      mk.on("mouseout", () => {
+        if (hoveredNode !== id) return;
+        hoverNode(null);
+        fringe.highlight(null);
+      });
       markers.set(id, mk);
     }
     return mk;
   }
+
+  // Ring one fringe dot on the map (from a block hover), restoring the last one.
+  let hoveredNode = null;
+  function hoverNode(id) {
+    if (hoveredNode && active.has(hoveredNode)) {
+      const cls = active.get(hoveredNode);
+      markers.get(hoveredNode).setStyle(style[cls]).setRadius(style[cls].radius);
+    }
+    hoveredNode = id && active.get(id) === "frontier" ? id : null;
+    if (hoveredNode) {
+      markers.get(hoveredNode).setStyle(style.hover).setRadius(style.hover.radius).bringToFront();
+    }
+  }
+
+  const fringe = createFringeStrip(nodes, { onHover: hoverNode });
 
   function clearOverlay() {
     nodeLayer.clearLayers();
@@ -299,7 +456,7 @@ function createSolver(data, nodes, entries) {
   function paint(step) {
     const desired = new Map();
     for (const id of step.visited) desired.set(id, "visited");
-    for (const id of step.frontier) desired.set(id, "frontier");
+    for (const e of step.frontier) desired.set(e.id, "frontier");
     desired.set(step.expanded, "current");
 
     for (const id of [...active.keys()]) {
@@ -309,12 +466,15 @@ function createSolver(data, nodes, entries) {
       }
     }
     for (const [id, cls] of desired) {
-      if (active.get(id) === cls) continue;
+      if (active.get(id) === cls && id !== hoveredNode) continue;
+      if (id === hoveredNode && cls !== "frontier") hoveredNode = null;
       const mk = markerFor(id).setStyle(style[cls]).setRadius(style[cls].radius);
       if (!active.has(id)) mk.addTo(nodeLayer);
       if (cls === "current") mk.bringToFront();
       active.set(id, cls);
     }
+    if (hoveredNode && !desired.has(hoveredNode)) hoveredNode = null;
+    if (hoveredNode) markers.get(hoveredNode).setStyle(style.hover).setRadius(style.hover.radius);
   }
 
   // Persistent path lines updated in place each step, so the current solution
@@ -349,13 +509,16 @@ function createSolver(data, nodes, entries) {
   let playing = false;
   let timer = null; // requestAnimationFrame id
   let lastT = 0; // timestamp of the last rendered frame
+  let runToken = 0; // bumped per request and on clear, so a late reply is dropped
 
   // --- algorithm segmented control ---------------------------------------
   const categoryOf = {}; // algo key -> "blind" | "informed", from the catalog
+  const metaOf = {}; // algo key -> catalog entry (fringe kind, priority key)
   function buildAlgoControls(catalog) {
     const groups = { blind: el("algo-blind"), informed: el("algo-informed") };
     for (const a of catalog) {
       categoryOf[a.key] = a.category;
+      metaOf[a.key] = a;
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "seg-btn";
@@ -426,15 +589,19 @@ function createSolver(data, nodes, entries) {
     el("transport").hidden = false;
     el("live-metrics").hidden = false;
     setPhase("computing", "loading");
+    const token = ++runToken;
     let payload;
     try {
       const url = `/api/search?start=${endpoints.start}&goal=${endpoints.goal}&algo=${algo}`;
       payload = await (await fetch(url)).json();
     } catch {
-      setPhase("error");
+      if (token === runToken) setPhase("error");
       return;
     }
+    // A newer search or a clear happened while this one was in flight.
+    if (token !== runToken) return;
     run = payload;
+    fringe.show(true);
     map.getContainer().classList.add("is-searching");
     clearOverlay();
     const scrub = el("t-scrub");
@@ -446,11 +613,13 @@ function createSolver(data, nodes, entries) {
 
   function clearRun() {
     stop();
+    runToken += 1;
     run = null;
     map.getContainer().classList.remove("is-searching");
     restoreBuildings();
     clearOverlay();
     flagLayer.clearLayers();
+    fringe.show(false);
     el("transport").hidden = true;
     el("live-metrics").hidden = true;
     el("compare-card").hidden = true;
@@ -469,6 +638,13 @@ function createSolver(data, nodes, entries) {
     const span = Number(scrub.max) || 1;
     scrub.style.setProperty("--fill", `${(index / span) * 100}%`);
     renderLiveMetrics(atEnd);
+    fringe.render({
+      step: trace[index],
+      prev: index > 0 ? trace[index - 1] : null,
+      meta: metaOf[run.result.algorithm],
+      goal: run.result.goal,
+      atEnd,
+    });
     if (!playing) setPhase(atEnd ? "done" : "paused", atEnd ? "done" : null);
   }
 
@@ -682,6 +858,11 @@ async function loadMap() {
     className: "map-bg",
     pane: "basemap",
   }).addTo(map);
+
+  // The fringe strip shows and hides under the map, which resizes the map's box
+  // without a window resize; tell Leaflet so tiles, bounds and minZoom follow.
+  const mapResize = new ResizeObserver(() => map.invalidateSize({ pan: false }));
+  mapResize.observe(map.getContainer());
 
   const minZoom = fitImageZoom(meta.imageWidth, meta.imageHeight);
   map.setMinZoom(minZoom);

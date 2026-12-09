@@ -751,9 +751,17 @@ body {
 
 /* ---------- Map ---------- */
 
+/* The map column holds the map and, during a search, the fringe strip under it. */
+.map-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 #map {
   flex: 1;
-  height: 100%;
+  min-height: 0;
   background: #e9ecef;
 }
 
@@ -891,6 +899,284 @@ body {
   font-size: 10px;
 }
 
+/* ---------- Fringe strip ----------
+   The fringe as drawn in class: a row of blocks, the next one out first. The
+   strip has a fixed height so the map above never jumps while a search plays;
+   long fringes scroll inside it. */
+
+.fringe {
+  flex: none;
+  padding: var(--space-2) var(--space-4) var(--space-2);
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -2px 8px rgba(15, 23, 42, 0.06);
+}
+
+.fringe-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: 24px;
+  margin-bottom: var(--space-1);
+}
+
+.fringe-title {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.fringe-kind {
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+
+.fringe-count,
+.fringe-limit,
+.fringe-note {
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+}
+
+.fringe-limit[hidden],
+.fringe-note[hidden] {
+  display: none;
+}
+
+.fringe-limit,
+.fringe-note {
+  color: #7a4b00;
+  background: #fff4e0;
+  border-color: #f5c26b;
+}
+
+.fringe-note.is-goal {
+  color: var(--viz-start);
+  background: color-mix(in srgb, var(--viz-start) 10%, var(--card));
+  border-color: color-mix(in srgb, var(--viz-start) 40%, var(--border));
+}
+
+.fringe-lane {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.fringe-out {
+  flex: none;
+}
+
+/* Expanded block and its arrow into the queue; padding leaves room for the
+   depth tag that sits on a block's corner. */
+.fringe-out-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: 8px;
+}
+
+.fringe-cap {
+  display: block;
+  height: 18px;
+  font-size: 0.75rem;
+  line-height: 18px;
+  color: var(--muted-foreground);
+}
+
+.fringe-arrow {
+  flex: none;
+  font-size: 1.125rem;
+  color: var(--muted-foreground);
+}
+
+.fringe-queue {
+  flex: 1;
+  min-width: 0;
+}
+
+.fringe-blocks {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px;
+  height: 96px;
+  padding: 8px 3px 3px;
+  overflow-y: auto;
+}
+
+.fringe.is-informed .fringe-blocks {
+  height: 96px;
+}
+
+.fringe-empty {
+  padding: var(--space-2) 0;
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+
+.blk {
+  position: relative;
+  min-width: 56px;
+  padding: 4px 8px;
+  text-align: center;
+  background: color-mix(in srgb, var(--viz-frontier) 10%, var(--card));
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.blk-name {
+  font-size: 0.875rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.blk-vals {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0 var(--space-2);
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  text-align: left;
+}
+
+.blk-vals span:nth-child(even) {
+  text-align: right;
+}
+
+/* The value this priority queue sorts by. */
+.blk-vals .is-key,
+.blk-vals .is-key + span {
+  color: var(--foreground);
+  font-weight: 800;
+}
+
+.blk-vals .is-key + span {
+  text-decoration: underline 2px var(--primary);
+  text-underline-offset: 2px;
+}
+
+.blk-vals s {
+  margin-right: 3px;
+  color: var(--viz-goal);
+  font-weight: 400;
+}
+
+.blk-depth {
+  position: absolute;
+  top: -7px;
+  right: -6px;
+  padding: 0 5px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: var(--muted-foreground);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.blk.is-next {
+  border-color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--foreground);
+}
+
+.blk.is-new {
+  border-style: dashed;
+  border-color: var(--viz-frontier);
+}
+
+.blk.is-updated {
+  animation: blk-flash 1s ease;
+}
+
+.blk.is-hover {
+  transform: translateY(-2px);
+  border-style: solid;
+  border-color: var(--primary);
+}
+
+.blk.is-current {
+  color: var(--primary-foreground);
+  background: var(--viz-current);
+  border-color: var(--viz-current);
+}
+
+.blk.is-goal {
+  color: #fff;
+  background: var(--viz-goal);
+  border-color: var(--viz-goal);
+}
+
+.blk.is-current .blk-vals,
+.blk.is-current .blk-vals .is-key,
+.blk.is-current .blk-vals .is-key + span,
+.blk.is-goal .blk-vals,
+.blk.is-goal .blk-vals .is-key,
+.blk.is-goal .blk-vals .is-key + span {
+  color: inherit;
+}
+
+@keyframes blk-flash {
+  from {
+    background: #ffe8a3;
+  }
+}
+
+.fringe-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin-top: var(--space-1);
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.fringe-keys span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fringe-keys i {
+  display: inline-block;
+  width: 16px;
+  height: 10px;
+  border: 1.5px solid var(--border);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--viz-frontier) 10%, var(--card));
+}
+
+.fringe-keys .k-next {
+  border-color: var(--foreground);
+}
+
+.fringe-keys .k-new {
+  border-style: dashed;
+  border-color: var(--viz-frontier);
+}
+
+.fringe-keys .k-upd {
+  background: #ffe8a3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blk {
+    transition: none;
+  }
+
+  .blk.is-updated {
+    animation: none;
+  }
+}
+
 /* ---------- Narrow screens: map on top, panel below ---------- */
 
 @media (max-width: 720px) {
@@ -898,9 +1184,17 @@ body {
     flex-direction: column;
   }
 
+  .map-col {
+    flex: none;
+  }
+
   #map {
     flex: none;
-    height: 60vh;
+    height: 55vh;
+  }
+
+  .fringe {
+    padding: var(--space-2) var(--space-4);
   }
 
   .sidebar {
